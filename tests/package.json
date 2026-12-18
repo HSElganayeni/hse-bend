@@ -1,0 +1,11 @@
+{
+  "name": "hse-tests",
+  "private": true,
+  "description": "HSE - BEnd test suites (dev/test instances only)",
+  "type": "module",
+  "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
+    "@supabase/supabase-js": "^2.58.0",
+    "pg": "^8.16.3"
+  }
+}

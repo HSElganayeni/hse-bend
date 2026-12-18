@@ -1,0 +1,8 @@
+#!/bin/sh
+# Postgres archive_command: copies each finished WAL file (the database's change log) into the
+# point-in-time backup. Until point-in-time backups are set up (first run of scripts/backup.sh),
+# WAL files are not kept, so a stack that never makes backups doesn't fill its disk.
+REPO=${PGBACKREST_REPO1_PATH:-/var/lib/pgbackrest}
+[ -f "$REPO/.hse-on" ] || exit 0
+mkdir -p /tmp/pgbackrest
+exec pgbackrest --stanza=hse archive-push "$1"

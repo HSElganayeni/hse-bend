@@ -1,0 +1,48 @@
+# HSE - BEnd — HTTPS in front of the gateway (production only, see docker-compose.prod.yml).
+# Certificates come from Let's Encrypt automatically and renew by themselves.
+#
+# Works the same whether the DNS record is Cloudflare-proxied (orange cloud) or not (grey, or no
+# Cloudflare at all): connections from Cloudflare's addresses pass on the visitor's address in
+# CF-Connecting-IP and only those are believed; everyone else's address is the connection's own.
+#
+# PROXY_MODE in .env (docs/VPS.md, "Server setups"):
+#   anything else / not set ("auto")   as above.
+#   cloudflare-only   also DROP every connection that doesn't come through Cloudflare (hides the
+#                     server from attackers who find its address). Only with the orange cloud: on
+#                     grey the API stops answering.
+# Cloudflare's addresses: https://www.cloudflare.com/ips/ (checked 2026-12; they rarely change).
+
+{
+	email {$ACME_EMAIL}
+	admin off # no local admin API (nothing can change the config at runtime)
+	servers {
+		protocols h1 h2 h3
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$API_DOMAIN} {
+	# No access log on purpose: URLs can carry one-time links (?token=...).
+	# PROXY_MODE=cloudflare-only: drop whatever doesn't come from Cloudflare (any other value: no lock)
+	@not_cloudflare {
+		not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		expression `{env.PROXY_MODE} == 'cloudflare-only'`
+	}
+	abort @not_cloudflare
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	reverse_proxy gateway:8080 {
+		# The visitor's real address (whatever the visitor sent is replaced): the connection's
+		# address, or through Cloudflare the one Cloudflare passes on. The gateway only trusts this
+		# header from Caddy's own network (TRUSTED_PROXY_CIDR).
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Real-IP {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}

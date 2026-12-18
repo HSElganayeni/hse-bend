@@ -1,0 +1,55 @@
+# HSE - BEnd — production additions (the VPS). Used by scripts/deploy.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Adds Caddy for HTTPS (Let's Encrypt, automatic renewal) in front of the gateway.
+# The dashboard stays on 127.0.0.1 only: open it through an SSH tunnel (see docs/VPS.md).
+services:
+  https:
+    container_name: ${BE_PREFIX:-BE_}https
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]   # ports 80 / 443
+    mem_limit: 256m
+    pids_limit: 200
+    depends_on: [gateway]
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?API_DOMAIN missing in .env (e.g. api.example.com)}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL missing in .env (Let's Encrypt expiry notices)}
+      PROXY_MODE: ${PROXY_MODE:-auto}   # auto | cloudflare-only (docs/VPS.md, "Server setups")
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data        # certificates (keep in backups)
+      - caddy-config:/config
+    tmpfs:
+      - /tmp
+    networks: [public]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gateway:
+    environment:
+      # Trust the visitor address passed on by Caddy — only from Caddy's network.
+      TRUSTED_PROXY_CIDR: ${PUBLIC_SUBNET:-172.31.250.0/24}
+    networks: [public]
+
+networks:
+  public:
+    name: ${BE_PREFIX:-BE_}net_public
+    ipam:
+      config:
+        - subnet: ${PUBLIC_SUBNET:-172.31.250.0/24}
+
+volumes:
+  caddy-data:
+    name: ${BE_PREFIX:-BE_}caddy_data
+  caddy-config:
+    name: ${BE_PREFIX:-BE_}caddy_config

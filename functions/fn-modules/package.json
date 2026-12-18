@@ -1,0 +1,8 @@
+{
+  "name": "hse-function-modules",
+  "private": true,
+  "description": "Packages that functions are allowed to import",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.58.0"
+  }
+}

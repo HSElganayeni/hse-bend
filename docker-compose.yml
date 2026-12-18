@@ -1,0 +1,570 @@
+# HSE - BEnd
+# Phase 1: Postgres + PostgREST + Nginx on private Docker networks.
+# Phase 2: HSE Auth.
+# Phase 3: HSE Dashboard (http://localhost:8001).
+# Phase 4: Storage (SeaweedFS + HSE Storage) and cache (Valkey).
+# Only the gateway publishes a port, and only on 127.0.0.1 (local machine).
+
+name: be
+
+# Every service also gets a memory and process limit (below), so one overloaded
+# service can't take the whole server down.
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    container_name: ${BE_PREFIX:-BE_}db
+    <<: *hardening
+    mem_limit: ${DB_MEM_LIMIT:-1g}
+    pids_limit: 300
+    build: ./db
+    image: be_db:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-hse}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      AUTHENTICATOR_PASSWORD: ${AUTHENTICATOR_PASSWORD:?AUTHENTICATOR_PASSWORD missing in .env}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?AUTH_DB_PASSWORD missing in .env}
+      # encrypts the point-in-time backups (scripts/backup.sh turns them on)
+      PGBACKREST_REPO1_CIPHER_PASS: ${PITR_KEY:?PITR_KEY missing in .env (run sh scripts/update-env.sh)}
+    # Every finished change log (WAL) goes to the point-in-time backup: at most 1 minute of changes
+    # is ever only in the database itself. Nothing is kept until the first backup (hse-pitr).
+    command: ["postgres", "-c", "max_connections=${DB_MAX_CONNECTIONS:-200}", "-c", "archive_mode=on", "-c", "archive_command=hse-pgbackrest-archive %p", "-c", "archive_timeout=60"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - pitr-repo:/var/lib/pgbackrest
+    networks: [backend, rt-db, msg-db]   # rt-db / msg-db: realtime / messaging only
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-hse}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Applies database upgrades (db/migrations) once each, then exits. Safe on existing data.
+  db-migrate:
+    container_name: ${BE_PREFIX:-BE_}db_migrate
+    <<: *hardening
+    mem_limit: 256m
+    pids_limit: 50
+    image: be_db:17
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:                              # auth creates auth.users, which 008/010 reference
+        condition: service_healthy
+    entrypoint: ["hse-migrate"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-hse}
+      STORAGE_DB_PASSWORD: ${STORAGE_DB_PASSWORD:?STORAGE_DB_PASSWORD missing in .env}
+      SCHEDULER_DB_PASSWORD: ${SCHEDULER_DB_PASSWORD:?SCHEDULER_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}
+      REALTIME_DB_PASSWORD: ${REALTIME_DB_PASSWORD:?REALTIME_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}
+      MESSAGING_DB_PASSWORD: ${MESSAGING_DB_PASSWORD:?MESSAGING_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}
+      # names the first project when an install is upgraded to projects (012_projects.sql)
+      PROJECT_DISPLAY_NAME: ${PROJECT_DISPLAY_NAME:-}
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-}
+    read_only: true
+    # the image declares this folder as a volume; an in-memory folder stops Docker making an unnamed one
+    tmpfs:
+      - /var/lib/postgresql/data:size=1m
+    cap_drop: [ALL]
+    networks: [backend]
+
+  # Applies YOUR project's SQL (PROJECT_MIGRATIONS_DIR) after auth + storage are ready, then exits.
+  db-project-migrate:
+    container_name: ${BE_PREFIX:-BE_}db_project_migrate
+    <<: *hardening
+    mem_limit: 256m
+    pids_limit: 50
+    image: be_db:17
+    restart: "no"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      auth:
+        condition: service_healthy     # project SQL may reference auth.users
+      storage:
+        condition: service_healthy     # … or create buckets / file access rules
+    entrypoint: ["hse-migrate", "project"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-hse}
+    volumes:
+      - ${PROJECT_MIGRATIONS_DIR:-./db/project-migrations}:/project-migrations:ro
+    read_only: true
+    # the image declares this folder as a volume; an in-memory folder stops Docker making an unnamed one
+    tmpfs:
+      - /var/lib/postgresql/data:size=1m
+    cap_drop: [ALL]
+    networks: [backend]
+
+  auth:
+    container_name: ${BE_PREFIX:-BE_}auth
+    <<: *hardening
+    mem_limit: 384m
+    pids_limit: 100
+    build: ./auth
+    image: be_auth:1.0.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      INTERNAL_EMAIL_KEY: ${INTERNAL_EMAIL_KEY:?INTERNAL_EMAIL_KEY missing in .env (run sh scripts/update-env.sh)}   # emails for messaging
+      HSE_ENV: ${HSE_ENV:-development}
+      DATABASE_URL: postgres://hse_auth:${AUTH_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRY: ${JWT_EXPIRY:-3600}
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
+      SITE_URL: ${SITE_URL:-http://localhost:3000}
+      ADDITIONAL_REDIRECT_URLS: ${ADDITIONAL_REDIRECT_URLS:-}
+      REQUIRE_EMAIL_CONFIRM: ${REQUIRE_EMAIL_CONFIRM:-true}
+      DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
+      MIN_PASSWORD_LENGTH: ${MIN_PASSWORD_LENGTH:-8}
+      MAILER_MODE: ${MAILER_MODE:-log}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [backend, edge, cache, outbound, msg]   # outbound: email (SMTP) + Google/Apple keys; msg: emails for messaging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9999/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # REST API (/rest/v1): the official PostgREST, one process per project environment
+  # (docs/PROJECTS.md), behind a small front that picks the right one for each request.
+  rest:
+    container_name: ${BE_PREFIX:-BE_}rest
+    <<: *hardening
+    mem_limit: ${REST_MEM_LIMIT:-512m}
+    pids_limit: 1000                   # one PostgREST per project environment (docs/PROJECTS.md, sizing)
+    build: ./rest
+    image: be_rest:1.0.0
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:
+        condition: service_healthy   # auth creates the session-check function
+    environment:
+      DATABASE_URL: postgres://authenticator:${AUTHENTICATOR_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET missing in .env}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [backend, edge]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  gateway:
+    container_name: ${BE_PREFIX:-BE_}gateway
+    <<: *hardening
+    mem_limit: 128m
+    pids_limit: 100
+    build: ./nginx                     # nginx-unprivileged:1.28-alpine + CORS allow-list generator
+    image: be_gateway:1.28
+    depends_on: [rest, auth, storage]
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      # Comma-separated web origins allowed to call the API from a browser (exact match)
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:-}   # set by docker-compose.prod.yml (the HTTPS proxy's network)
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8000}:8080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [frontend, edge, fn, rt, msg]   # frontend: the published port; fn: functions; rt: realtime; msg: messaging
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  dashboard:
+    container_name: ${BE_PREFIX:-BE_}dashboard
+    <<: *hardening
+    mem_limit: 384m
+    pids_limit: 100
+    build:
+      context: ./dashboard
+      additional_contexts:
+        db: ./db
+    image: be_dashboard:1.0.0
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      db-migrate:                      # on a new install, start-up tasks need the migrated tables
+        condition: service_completed_successfully
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
+      ANON_KEY: ${ANON_KEY:?ANON_KEY missing in .env}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?SERVICE_ROLE_KEY missing in .env}
+      STORAGE_INTERNAL_URL: http://storage:5000
+      PROJECT_DISPLAY_NAME: ${PROJECT_DISPLAY_NAME:-}
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-}
+      DASHBOARD_ALLOWED_HOSTS: ${DASHBOARD_ALLOWED_HOSTS:-}   # extra host names (default: localhost, 127.0.0.1)
+      JWT_SECRET: ${JWT_SECRET}   # encrypts function secrets
+      MESSAGING_SECRETS_KEY: ${MESSAGING_SECRETS_KEY:?MESSAGING_SECRETS_KEY missing in .env (run sh scripts/update-env.sh)}   # encrypts messaging provider keys
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}   # AI assistants' read-only queries (role hse_ai)
+    volumes:
+      - functions-code:/data/functions          # deployed functions (the dashboard writes them)
+      - function-logs:/data/function-logs:ro    # function logs (read only)
+      - promote-backups:/data/backups            # copies taken before promoting changes (docs/PROJECTS.md)
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8001}:3000"   # your Mac only
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [admin, backend, edge, rt, msg]   # admin: the published port; rt / msg: realtime / messaging health
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------- Phase 4
+  valkey:
+    container_name: ${BE_PREFIX:-BE_}valkey
+    <<: *hardening
+    mem_limit: 192m
+    pids_limit: 50
+    image: valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    user: valkey
+    command:
+      - sh
+      - -c
+      - exec valkey-server --requirepass "$$VALKEY_PASSWORD" --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD missing in .env}
+    read_only: true
+    # the image declares this folder as a volume; an in-memory folder stops Docker making an unnamed one
+    tmpfs:
+      - /data:size=1m
+    cap_drop: [ALL]
+    networks: [cache]   # only auth uses it
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --no-auth-warning -a \"$$VALKEY_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  seaweedfs:
+    container_name: ${BE_PREFIX:-BE_}seaweedfs
+    <<: *hardening
+    mem_limit: ${SEAWEEDFS_MEM_LIMIT:-512m}
+    pids_limit: 400
+    image: chrislusf/seaweedfs:4.52@sha256:57877e32bb90073b37dc109b438ba66e84fd5ed9ced5f5c04f56444ef243ce59
+    user: seaweed                     # the image's own non-root user (owns /data)
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        printf '{"identities":[{"name":"hse","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json &&
+        exec weed server -dir=/data -ip=seaweedfs -ip.bind=0.0.0.0
+        -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024 -master.telemetry=false
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY missing in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY missing in .env}
+    volumes:
+      - storage-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [files]   # never exposed: only the storage service talks to it
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  storage:
+    container_name: ${BE_PREFIX:-BE_}storage
+    <<: *hardening
+    mem_limit: ${STORAGE_MEM_LIMIT:-768m}
+    pids_limit: 100
+    build: ./storage
+    image: be_storage:1.0.0
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      auth:
+        condition: service_healthy   # session-check function
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://hse_storage:${STORAGE_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      JWT_SECRET: ${JWT_SECRET}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-50}
+      MAX_CONCURRENT_UPLOADS: ${MAX_CONCURRENT_UPLOADS:-4}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [backend, edge, files]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # Functions (Supabase-compatible /functions/v1). Each function runs in its own locked-down
+  # Node.js process (permission model: only its own code, no files, no programs, no eval).
+  # It reaches the stack only through the gateway, like an app; no database, cache or files.
+  functions:
+    container_name: ${BE_PREFIX:-BE_}functions
+    <<: *hardening
+    mem_limit: ${FUNCTIONS_MEM_LIMIT:-1g}
+    pids_limit: 300
+    build: ./functions
+    image: be_functions:1.0.0
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      ANON_KEY: ${ANON_KEY:?ANON_KEY missing in .env}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?SERVICE_ROLE_KEY missing in .env}
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
+      GATEWAY_INTERNAL_URL: http://gateway:8080
+    volumes:
+      - functions-code:/data/functions:ro   # written by the dashboard
+      - function-logs:/data/logs
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [fn, fn-out]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Scheduled jobs + outgoing database webhooks. Reads its work from the database as
+  # hse_scheduler (minimal rights; SQL jobs run as service_role). Calls functions through
+  # the gateway; calls to URLs can never reach private/internal addresses.
+  scheduler:
+    container_name: ${BE_PREFIX:-BE_}scheduler
+    <<: *hardening
+    mem_limit: 256m
+    pids_limit: 100
+    build: ./scheduler
+    image: be_scheduler:1.0.0
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      DATABASE_URL: postgres://hse_scheduler:${SCHEDULER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?SERVICE_ROLE_KEY missing in .env}
+      JWT_SECRET: ${JWT_SECRET}   # derives the service keys of other project environments (docs/PROJECTS.md)
+      GATEWAY_INTERNAL_URL: http://gateway:8080
+      WEBHOOKS_ALLOW_PRIVATE: ${WEBHOOKS_ALLOW_PRIVATE:-false}   # development only
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [backend, edge, hooks-out]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7000/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Realtime (Supabase-compatible): database changes, broadcast, presence over websockets at
+  # /realtime/v1. Connects as hse_realtime and checks every row / private channel AS the
+  # subscriber (their role + token), so the table's access rules decide who gets what.
+  realtime:
+    container_name: ${BE_PREFIX:-BE_}realtime
+    <<: *hardening
+    mem_limit: 512m
+    pids_limit: 100
+    build: ./realtime
+    image: be_realtime:1.0.0
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      DATABASE_URL: postgres://hse_realtime:${REALTIME_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET missing in .env}
+      REALTIME_PRIVATE_ONLY: ${REALTIME_PRIVATE_ONLY:-false}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [rt, rt-db]   # no internet; only the gateway and dashboard reach it; own line to the database
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Messaging: push notifications (Apple + Android), WhatsApp, email — queued, retried, logged.
+  # Internet only for Apple / Google / Meta; emails go through auth (which holds the SMTP settings).
+  messaging:
+    container_name: ${BE_PREFIX:-BE_}messaging
+    <<: *hardening
+    mem_limit: 256m
+    pids_limit: 100
+    build: ./messaging
+    image: be_messaging:1.0.0
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      DATABASE_URL: postgres://hse_messaging:${MESSAGING_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      # No JWT_SECRET and no service key (least privilege): users are checked by auth, server code
+      # by a hash of the service key, emails with this narrow key.
+      MESSAGING_SECRETS_KEY: ${MESSAGING_SECRETS_KEY:?MESSAGING_SECRETS_KEY missing in .env (run sh scripts/update-env.sh)}
+      INTERNAL_EMAIL_KEY: ${INTERNAL_EMAIL_KEY:?INTERNAL_EMAIL_KEY missing in .env (run sh scripts/update-env.sh)}
+      AUTH_URL: http://auth:9999
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [msg, msg-db, msg-out]   # msg: gateway / dashboard / auth · msg-db: database · msg-out: Apple, Google, Meta
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4100/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Test runner — only started by `sh tests/run.sh` (profile "tests"); never in production.
+  tests:
+    container_name: ${BE_PREFIX:-BE_}tests
+    <<: *hardening
+    profiles: [tests]
+    restart: "no"
+    mem_limit: 512m
+    pids_limit: 100
+    build: ./tests
+    image: be_tests:1.0.0
+    environment:
+      HSE_ENV: ${HSE_ENV:-development}
+      GATEWAY_URL: http://gateway:8080
+      DASHBOARD_URL: http://dashboard:3000
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    networks: [edge, backend]
+
+# Each service only joins the networks it needs (see scripts/check-network.sh).
+#   frontend  gateway's published port            (internet: unavoidable for a published port)
+#   admin     dashboard's published port           (same)
+#   outbound  auth only: sends email, fetches Google/Apple keys
+#   edge      gateway/dashboard ↔ auth, rest, storage            (internal, no internet)
+#   backend   database ↔ the services that use it                (internal, no internet)
+#   cache     valkey ↔ auth                                      (internal, no internet)
+#   files     seaweedfs ↔ storage                                (internal, no internet)
+#   fn        gateway ↔ functions                                (internal)
+#   fn-out    functions only: internet for their outgoing calls (payments, email APIs…)
+#   hooks-out scheduler only: internet for webhooks / URL jobs (private addresses refused)
+#   rt        gateway + dashboard ↔ realtime                     (internal)
+#   rt-db     realtime ↔ database only                           (internal)
+#   msg       gateway + dashboard + auth ↔ messaging             (internal)
+#   msg-db    messaging ↔ database only                          (internal)
+#   msg-out   messaging only: internet for Apple / Google / Meta
+networks:
+  frontend:
+    name: ${BE_PREFIX:-BE_}net_frontend
+  admin:
+    name: ${BE_PREFIX:-BE_}net_admin
+  outbound:
+    name: ${BE_PREFIX:-BE_}net_outbound
+  edge:
+    name: ${BE_PREFIX:-BE_}net_edge
+    internal: true
+  backend:
+    name: ${BE_PREFIX:-BE_}net_backend
+    internal: true   # no internet access, not reachable from outside
+  cache:
+    name: ${BE_PREFIX:-BE_}net_cache
+    internal: true
+  files:
+    name: ${BE_PREFIX:-BE_}net_files
+    internal: true
+  fn:
+    name: ${BE_PREFIX:-BE_}net_fn
+    internal: true
+  fn-out:
+    name: ${BE_PREFIX:-BE_}net_fn_out
+  hooks-out:
+    name: ${BE_PREFIX:-BE_}net_hooks_out
+  rt:
+    name: ${BE_PREFIX:-BE_}net_rt
+    internal: true
+  rt-db:
+    name: ${BE_PREFIX:-BE_}net_rt_db
+    internal: true
+  msg:
+    name: ${BE_PREFIX:-BE_}net_msg
+    internal: true
+  msg-db:
+    name: ${BE_PREFIX:-BE_}net_msg_db
+    internal: true
+  msg-out:
+    name: ${BE_PREFIX:-BE_}net_msg_out
+
+volumes:
+  db-data:
+    name: ${BE_PREFIX:-BE_}db_data
+  pitr-repo:   # point-in-time backups of the database (encrypted)
+    name: ${BE_PREFIX:-BE_}pitr_repo
+  storage-data:
+    name: ${BE_PREFIX:-BE_}storage_data
+  functions-code:
+    name: ${BE_PREFIX:-BE_}functions_code
+  function-logs:
+    name: ${BE_PREFIX:-BE_}function_logs
+  promote-backups:
+    name: ${BE_PREFIX:-BE_}promote_backups

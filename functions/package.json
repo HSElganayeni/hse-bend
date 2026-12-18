@@ -1,0 +1,23 @@
+{
+  "name": "hse-functions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HSE - BEnd functions runtime (Supabase-compatible /functions/v1)",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "fastify": "^5.6.0",
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

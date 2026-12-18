@@ -1,0 +1,46 @@
+#!/bin/sh
+# Point-in-time backups (pgBackRest), run as the postgres user inside the db container:
+#   hse-pitr backup              daily: full backup on Sundays (or after a restore), else changes only
+#   hse-pitr info                what's kept, oldest and newest restore point
+#   hse-pitr restore "<time>"    database must be STOPPED (scripts/restore.sh --to does all of it)
+#   hse-pitr off                 stop keeping WAL (point-in-time backups paused)
+set -eu
+REPO=${PGBACKREST_REPO1_PATH:-/var/lib/pgbackrest}
+[ -n "${PGBACKREST_REPO1_CIPHER_PASS:-}" ] || { echo "PITR_KEY is missing in .env (run: sh scripts/update-env.sh)" >&2; exit 1; }
+mkdir -p /tmp/pgbackrest
+
+case "${1:-}" in
+  backup)
+    touch "$REPO/.hse-on"   # from now on every WAL file is kept
+    pgbackrest --stanza=hse stanza-create >/dev/null
+    type=diff
+    if [ -f "$REPO/.hse-need-full" ] || [ "$(date -u +%u)" = 7 ]; then type=full; fi
+    # (a "diff" becomes a full backup by itself when there's no full one yet)
+    pgbackrest --stanza=hse --type="$type" --log-level-console=error backup
+    rm -f "$REPO/.hse-need-full"
+    ;;
+  info)
+    pgbackrest --stanza=hse info
+    ;;
+  summary)
+    # one line for scripts: "<backups> <oldest restore point> <newest restore point>" (UTC)
+    pgbackrest --stanza=hse info --output=json | tr -d ' \n' |
+      sed -n 's/.*"backup":\[\(.*\)\],"cipher".*/\1/p' |
+      grep -o '"timestamp":{"start":[0-9]*,"stop":[0-9]*}' |
+      sed 's/.*"start":\([0-9]*\),"stop":\([0-9]*\).*/\1/' |
+      awk 'NR==1{o=$1} {n++} END{if(n) print n, o; else print 0}'
+    ;;
+  restore)
+    target=${2:-}
+    [ -n "$target" ] || { echo "usage: hse-pitr restore \"2026-11-20 14:05:00+03\"" >&2; exit 2; }
+    pgbackrest --stanza=hse --type=time --target="$target" --target-action=promote restore
+    touch "$REPO/.hse-need-full"   # new history starts here: the next backup is a full one
+    ;;
+  off)
+    rm -f "$REPO/.hse-on"
+    ;;
+  *)
+    echo "usage: hse-pitr backup | info | restore \"<time>\" | off" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,24 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local data
+data/
+backups/
+backup.env
+.be-moved
+.hse-caddyfile-sum
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+node_modules/
+tests/.out/
+
+# Build output (made by Docker builds or local dev, never committed)
+dist/
+dashboard/server/public/

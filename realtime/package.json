@@ -1,0 +1,26 @@
+{
+  "name": "hse-realtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HSE - BEnd realtime: Supabase-compatible database changes, broadcast and presence",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "jose": "^6.3.1",
+    "pg": "^8.16.3",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.9.2"
+  }
+}

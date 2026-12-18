@@ -1,0 +1,304 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { Badge, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
+import { IconPlus, IconUsers } from '../ui/icons';
+import { confirm } from '../ui/feedback';
+import { Emails, SignInMethods } from './AuthSettings';
+import { BackLink } from '../ui/back';
+
+interface User {
+  id: string;
+  email: string;
+  email_confirmed_at: string | null;
+  last_sign_in_at: string | null;
+  banned_until: string | null;
+  created_at: string;
+  user_metadata: Record<string, unknown>;
+  providers?: string[];
+  mfa_enabled?: boolean;
+}
+interface AuditEvent {
+  id: number;
+  action: string;
+  user_id: string | null;
+  ip: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+const fmt = (d: string | null) => (d ? new Date(d).toLocaleString() : '—');
+
+export function Users() {
+  const [tab, setTab] = useState<'users' | 'methods' | 'emails' | 'audit'>('users');
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <BackLink />
+          <h1>Authentication</h1>
+          <p className="muted">Your app's users and security events.</p>
+        </div>
+      </header>
+      <div className="tabs">
+        <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}>
+          Users
+        </button>
+        <button className={tab === 'methods' ? 'active' : ''} onClick={() => setTab('methods')}>
+          Sign-in methods
+        </button>
+        <button className={tab === 'emails' ? 'active' : ''} onClick={() => setTab('emails')}>
+          Emails
+        </button>
+        <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
+          Security log
+        </button>
+      </div>
+      {tab === 'users' && <UserList />}
+      {tab === 'methods' && <SignInMethods />}
+      {tab === 'emails' && <Emails />}
+      {tab === 'audit' && <Audit />}
+    </div>
+  );
+}
+
+function UserList() {
+  const [users, setUsers] = useState<User[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api.get<{ users: User[]; total: number }>(`/api/users?page=${page}`);
+      setUsers(d.users);
+      setTotal(d.total);
+      setLoaded(true);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [page]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const banned = (u: User) => !!u.banned_until && new Date(u.banned_until) > new Date();
+  const pages = Math.max(1, Math.ceil(total / 50));
+
+  return (
+    <>
+      <div className="toolbar">
+        <button className="btn primary small" onClick={() => setAdding(true)}>
+          <IconPlus size={14} /> Add user
+        </button>
+        <span className="muted small">{total} user(s)</span>
+        <span className="spacer" />
+        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+          ‹
+        </button>
+        <span className="muted small">
+          Page {page} / {pages}
+        </span>
+        <button className="btn small" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+          ›
+        </button>
+      </div>
+      <ErrorBox error={error} />
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Status</th>
+            <th>Sign-in</th>
+            <th>Created</th>
+            <th>Last sign in</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <tr key={u.id}>
+              <td>
+                {u.email}
+                <div className="muted small mono">{u.id}</div>
+              </td>
+              <td>
+                {banned(u) ? (
+                  <Badge tone="bad">Banned</Badge>
+                ) : u.email_confirmed_at ? (
+                  <Badge tone="ok">Confirmed</Badge>
+                ) : (
+                  <Badge tone="warn">Waiting for email</Badge>
+                )}
+              </td>
+              <td className="small">
+                {(u.providers?.length ? u.providers : ['email']).join(', ')}
+                {u.mfa_enabled && (
+                  <>
+                    {' '}
+                    <Badge tone="ok">2-step</Badge>
+                  </>
+                )}
+              </td>
+              <td className="muted small">{fmt(u.created_at)}</td>
+              <td className="muted small">{fmt(u.last_sign_in_at)}</td>
+              <td className="right nowrap">
+                {!u.email_confirmed_at && (
+                  <button className="btn ghost small" onClick={() => act(() => api.put(`/api/users/${u.id}`, { email_confirm: true }))}>
+                    Confirm
+                  </button>
+                )}
+                {u.mfa_enabled && (
+                  <button
+                    className="btn ghost small"
+                    onClick={async () =>
+                      (await confirm(`Turn off 2-step verification for ${u.email}? (e.g. they lost access to their email)`)) &&
+                      act(() => api.del(`/api/users/${u.id}/factors`))
+                    }
+                  >
+                    Reset 2-step
+                  </button>
+                )}
+                <button
+                  className="btn ghost small"
+                  onClick={() => act(() => api.put(`/api/users/${u.id}`, { ban_duration: banned(u) ? 'none' : '876000h' }))}
+                >
+                  {banned(u) ? 'Unban' : 'Ban'}
+                </button>
+                <button
+                  className="btn ghost small danger"
+                  onClick={async () =>
+                    (await confirm(`Delete ${u.email}? Their sessions end immediately.`)) &&
+                    act(() => api.del(`/api/users/${u.id}`))
+                  }
+                >
+                  Delete
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!loaded && !error && <Skeleton lines={5} />}
+      {loaded && users.length === 0 && (
+        <Empty
+          icon={<IconUsers size={26} />}
+          title="No users yet"
+          action={
+            <button className="btn primary small" onClick={() => setAdding(true)}>
+              <IconPlus size={14} /> Add user
+            </button>
+          }
+        >
+          <p className="muted">
+            People who sign in to your app show up here. They sign up from the app itself (email, phone, Google, Apple…), or you add
+            one by hand to try things.
+          </p>
+        </Empty>
+      )}
+      {adding && (
+        <AddUser
+          onClose={() => setAdding(false)}
+          onDone={() => {
+            setAdding(false);
+            load();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmed, setConfirmed] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Modal title="Add user" onClose={onClose}>
+      <ErrorBox error={error} />
+      <Field label="Email">
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
+      </Field>
+      <Field label="Password" hint="At least 8 characters">
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> Mark email as confirmed
+      </label>
+      <div className="modal-actions">
+        <span className="spacer" />
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className="btn primary"
+          onClick={async () => {
+            try {
+              await api.post('/api/users', { email, password, email_confirm: confirmed });
+              onDone();
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        >
+          Create user
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function Audit() {
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .get<{ events: AuditEvent[] }>('/api/audit')
+      .then((d) => setEvents(d.events))
+      .catch((e) => setError(e.message));
+  }, []);
+  const tone = (a: string) =>
+    /failed|locked|reuse|banned/.test(a) ? 'bad' : /deleted|updated/.test(a) ? 'warn' : 'muted';
+  return (
+    <>
+      <ErrorBox error={error} />
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Event</th>
+            <th>User</th>
+            <th>IP</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((e) => (
+            <tr key={e.id}>
+              <td className="muted small nowrap">{fmt(e.created_at)}</td>
+              <td>
+                <Badge tone={tone(e.action)}>{e.action}</Badge>
+              </td>
+              <td className="muted small mono">{e.user_id ?? '—'}</td>
+              <td className="muted small">{e.ip ?? '—'}</td>
+              <td className="muted small mono">{Object.keys(e.details).length ? JSON.stringify(e.details) : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}

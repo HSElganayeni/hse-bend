@@ -1,0 +1,25 @@
+{
+  "name": "hse-scheduler",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HSE - BEnd scheduled jobs + outgoing database webhooks",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "cron-parser": "^5.4.0",
+    "pg": "^8.16.3",
+    "undici": "^7.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.5",
+    "typescript": "^5.9.2"
+  }
+}
