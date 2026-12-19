@@ -52,7 +52,7 @@ app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string
 const NO_KEY = new Set(['GET /health', 'GET /captcha/challenge', 'GET /verify', 'GET /authorize', 'GET /callback', 'POST /callback', 'GET /.well-known/jwks.json']);
 app.addHook('onRequest', async (req, reply) => {
   const path = (req.url ?? '').split('?')[0];
-  // Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+  // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
   const env = await projects.resolve(req.headers[PROJECT_HEADER]);
   if (!env) return reply.code(404).send({ code: 404, error_code: 'project_not_found', msg: 'Project not found' });
   req.hseEnv = env;

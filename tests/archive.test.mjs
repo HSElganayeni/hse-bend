@@ -1,4 +1,4 @@
-// Archive / restore / delete projects and environments (docs/PROJECTS.md, "Archive and delete").
+// Archive / restore / delete projects and environments (docs/TECHNICAL.md, "Archive and delete").
 // Makes a throwaway project (+ dev) and deletes it at the end, so nothing is left behind.
 import { dash, db, env, ok, PREFIX, section, waitFor } from './lib.mjs';
 

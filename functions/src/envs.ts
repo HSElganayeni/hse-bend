@@ -1,4 +1,4 @@
-// Project environments (docs/PROJECTS.md). This service has no database: the dashboard writes
+// Project environments (docs/TECHNICAL.md). This service has no database: the dashboard writes
 // the list of environments to the functions volume (_envs/index.json) and each environment's
 // functions to _envs/<ref>/. The first project keeps the top folder, as before. Keys and
 // secrets of an environment are derived from JWT_SECRET, exactly like the other services do.
@@ -88,7 +88,7 @@ export async function reloadEnvs(): Promise<void> {
     });
   }
   envs = next;
-  // logs of deleted environments (docs/PROJECTS.md); not when the name is in use again
+  // logs of deleted environments (docs/TECHNICAL.md); not when the name is in use again
   for (const ref of deleted) {
     if (typeof ref !== 'string' || !REF_RE.test(ref) || next.has(ref)) continue;
     await rm(join(config.logsDir, '_envs', ref), { recursive: true, force: true }).catch(() => {});

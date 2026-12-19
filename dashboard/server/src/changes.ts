@@ -1,4 +1,4 @@
-// Moving changes between a project's environments (docs/PROJECTS.md, "Moving changes"):
+// Moving changes between a project's environments (docs/TECHNICAL.md, "Moving changes"):
 // dev → staging → production (dev → production when there is no staging).
 //
 //   database structure: every change made from the dashboard is recorded in the environment's
@@ -416,7 +416,7 @@ export async function changeRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  // A promotion backup, to download (restore: docs/PROJECTS.md).
+  // A promotion backup, to download (restore: docs/TECHNICAL.md).
   app.get('/api/changes/backups/:ref/:file', async (req, reply: FastifyReply) => {
     const { ref, file } = req.params as { ref: string; file: string };
     const { envs } = await here();

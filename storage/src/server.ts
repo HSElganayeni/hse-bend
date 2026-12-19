@@ -9,7 +9,7 @@ import { PROJECT_HEADER, type Env } from './projects.js';
 import { E, StorageError } from './errors.js';
 import { copyObject, deleteEnvFiles, deleteObjects, ensureBucket, getObject, keyOf, ping, putObject } from './s3.js';
 
-// Each project environment signs with its own secret (docs/PROJECTS.md).
+// Each project environment signs with its own secret (docs/TECHNICAL.md).
 // (remembered per secret: "New keys" in the dashboard changes an environment's secret)
 const keys = new Map<string, { secret: string; k: Uint8Array }>();
 const key = () => {
@@ -76,7 +76,7 @@ declare module 'fastify' {
     hseEnv?: Env;
   }
 }
-// Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+// Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
 app.addHook('onRequest', async (req, reply) => {
   const env = await projects.resolve(req.headers[PROJECT_HEADER]);
   if (!env) return reply.code(404).send({ statusCode: '404', error: 'not_found', message: 'Project not found' });
@@ -603,7 +603,7 @@ async function main() {
   setInterval(() => void sweepDeleted(), 60_000).unref();
 }
 
-// Files of deleted project environments (docs/PROJECTS.md): the dashboard drops the database and
+// Files of deleted project environments (docs/TECHNICAL.md): the dashboard drops the database and
 // lists the environment in hse_platform.deleted_environments; its files are removed here.
 let sweeping = false;
 async function sweepDeleted() {

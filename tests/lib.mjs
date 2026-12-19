@@ -243,7 +243,7 @@ export async function cleanup() {
              WHERE n.nspname = 'public' AND t.typtype = 'e' AND t.typname LIKE 'hse_test%' LOOP
       EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname);
     END LOOP; END $$`);
-  // structure changes the tests made (recorded for Changes, docs/PROJECTS.md)
+  // structure changes the tests made (recorded for Changes, docs/TECHNICAL.md)
   await q(`DELETE FROM hse_platform.schema_changes WHERE array_to_string(statements, ' ') ~ '(hse_test|hse-test)'`);
 }
 

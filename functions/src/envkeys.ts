@@ -1,4 +1,4 @@
-// HSE - BEnd — keys of a project environment (docs/PROJECTS.md). Shared file: every service has an
+// HSE - BEnd — keys of a project environment (docs/TECHNICAL.md). Shared file: every service has an
 // identical copy in src/ (scripts/sync-shared.sh copies it; tests/run.sh checks they match).
 //
 // The first environment (the install's own database) uses JWT_SECRET and the keys in .env, as before.

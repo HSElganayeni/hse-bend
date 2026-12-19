@@ -49,7 +49,7 @@ class Worker {
   constructor(public def: FunctionDef) {
     const env: Record<string, string> = {
       ...def.secrets,
-      // its own project environment (docs/PROJECTS.md): address and keys
+      // its own project environment (docs/TECHNICAL.md): address and keys
       SUPABASE_URL: `${config.gatewayUrl}${def.env.path}`,
       SUPABASE_PUBLIC_URL: `${config.publicUrl}${def.env.path}`,
       SUPABASE_ANON_KEY: def.env.anonKey,

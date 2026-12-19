@@ -1,4 +1,4 @@
-// Moving changes dev → production (docs/PROJECTS.md, "Moving changes"): changes made in the dashboard
+// Moving changes dev → production (docs/TECHNICAL.md, "Moving changes"): changes made in the dashboard
 // are recorded in dev, promoted in one transaction after a backup, data never copied.
 // Uses the test project of multiproject.test.mjs (hse-test-mp + hse-test-mp-dev, kept between runs).
 import { dash, env, ok, PREFIX, section, sleep, waitFor } from './lib.mjs';

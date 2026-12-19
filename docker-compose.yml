@@ -153,12 +153,12 @@ services:
       start_period: 10s
 
   # REST API (/rest/v1): the official PostgREST, one process per project environment
-  # (docs/PROJECTS.md), behind a small front that picks the right one for each request.
+  # (docs/TECHNICAL.md), behind a small front that picks the right one for each request.
   rest:
     container_name: ${BE_PREFIX:-BE_}rest
     <<: *hardening
     mem_limit: ${REST_MEM_LIMIT:-512m}
-    pids_limit: 1000                   # one PostgREST per project environment (docs/PROJECTS.md, sizing)
+    pids_limit: 1000                   # one PostgREST per project environment (docs/TECHNICAL.md, sizing)
     build: ./rest
     image: be_rest:1.0.0
     depends_on:
@@ -237,15 +237,16 @@ services:
       PROJECT_DISPLAY_NAME: ${PROJECT_DISPLAY_NAME:-}
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-}
       DASHBOARD_ALLOWED_HOSTS: ${DASHBOARD_ALLOWED_HOSTS:-}   # extra host names (default: localhost, 127.0.0.1)
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:-}   # optional own web address (docs/INSTALL.md)
       JWT_SECRET: ${JWT_SECRET}   # encrypts function secrets
       MESSAGING_SECRETS_KEY: ${MESSAGING_SECRETS_KEY:?MESSAGING_SECRETS_KEY missing in .env (run sh scripts/update-env.sh)}   # encrypts messaging provider keys
       AI_DB_PASSWORD: ${AI_DB_PASSWORD:?AI_DB_PASSWORD missing in .env (run sh scripts/update-env.sh)}   # AI assistants' read-only queries (role hse_ai)
     volumes:
       - functions-code:/data/functions          # deployed functions (the dashboard writes them)
       - function-logs:/data/function-logs:ro    # function logs (read only)
-      - promote-backups:/data/backups            # copies taken before promoting changes (docs/PROJECTS.md)
+      - promote-backups:/data/backups            # copies taken before promoting changes (docs/TECHNICAL.md)
     ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8001}:3000"   # your Mac only
+      - "127.0.0.1:${DASHBOARD_PORT:-8001}:3000"   # this machine only (SSH tunnel)
     read_only: true
     tmpfs:
       - /tmp
@@ -397,7 +398,7 @@ services:
       HSE_ENV: ${HSE_ENV:-development}
       DATABASE_URL: postgres://hse_scheduler:${SCHEDULER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hse}
       SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?SERVICE_ROLE_KEY missing in .env}
-      JWT_SECRET: ${JWT_SECRET}   # derives the service keys of other project environments (docs/PROJECTS.md)
+      JWT_SECRET: ${JWT_SECRET}   # derives the service keys of other project environments (docs/TECHNICAL.md)
       GATEWAY_INTERNAL_URL: http://gateway:8080
       WEBHOOKS_ALLOW_PRIVATE: ${WEBHOOKS_ALLOW_PRIVATE:-false}   # development only
     read_only: true

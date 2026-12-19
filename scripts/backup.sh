@@ -5,7 +5,7 @@
 #                                        encrypted copy off the server with restic.
 #   sh scripts/backup.sh --pitr-offsite  every 15 minutes: copies the newest database changes off the
 #                                        server, so a lost server loses at most ~15 minutes of data.
-# Cron lines: docs/VPS.md. Off-site: copy backup.env.example to backup.env and fill it in.
+# Cron lines: docs/INSTALL.md. Off-site: copy backup.env.example to backup.env and fill it in.
 # Every run is recorded in the database; the dashboard's alerts read it.
 set -eu
 cd "$(dirname "$0")/.."
@@ -87,7 +87,7 @@ STEP="database dump"
 $COMPOSE exec -T db pg_dump -U postgres -d "$DB_NAME" -Fc -Z 6 > "$DIR/db.dump"
 [ -s "$DIR/db.dump" ] || die "database dump is empty"
 ok "database ($(du -h "$DIR/db.dump" | cut -f1))"
-# Each project environment has its own database (docs/PROJECTS.md): one dump each.
+# Each project environment has its own database (docs/TECHNICAL.md): one dump each.
 STEP="project databases"
 for pdb in $($COMPOSE exec -T db psql -U postgres -d postgres -Atq -c "SELECT datname FROM pg_database WHERE datname LIKE 'hse\_p\_%' ORDER BY 1"); do
   $COMPOSE exec -T db pg_dump -U postgres -d "$pdb" -Fc -Z 6 > "$DIR/db-$pdb.dump"

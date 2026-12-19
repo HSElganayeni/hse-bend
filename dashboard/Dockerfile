@@ -23,7 +23,7 @@ COPY --from=server /app/package.json ./
 COPY --from=server /app/node_modules ./node_modules
 COPY --from=server /app/dist ./dist
 COPY --from=client /client/dist ./public
-# The database setup and upgrades, used to set up new project environments (docs/PROJECTS.md).
+# The database setup and upgrades, used to set up new project environments (docs/TECHNICAL.md).
 COPY --from=db database.sql ./db/database.sql
 COPY --from=db migrations ./db/migrations
 # Owned by root, readable by everyone, writable by no one else.

@@ -1,7 +1,8 @@
-# HSE - BEnd — production additions (the VPS). Used by scripts/deploy.sh:
+# HSE - BEnd — production additions (your server). Used by scripts/deploy.sh:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Adds Caddy for HTTPS (Let's Encrypt, automatic renewal) in front of the gateway.
-# The dashboard stays on 127.0.0.1 only: open it through an SSH tunnel (see docs/VPS.md).
+# Adds Caddy for HTTPS (Let's Encrypt, automatic renewal) in front of the gateway, and in front of
+# the dashboard only if DASHBOARD_DOMAIN is set. Otherwise the dashboard stays on 127.0.0.1: open it
+# through an SSH tunnel (see docs/INSTALL.md).
 services:
   https:
     container_name: ${BE_PREFIX:-BE_}https
@@ -13,11 +14,14 @@ services:
     cap_add: [NET_BIND_SERVICE]   # ports 80 / 443
     mem_limit: 256m
     pids_limit: 200
-    depends_on: [gateway]
+    depends_on: [gateway, dashboard]
     environment:
       API_DOMAIN: ${API_DOMAIN:?API_DOMAIN missing in .env (e.g. api.example.com)}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL missing in .env (Let's Encrypt expiry notices)}
-      PROXY_MODE: ${PROXY_MODE:-auto}   # auto | cloudflare-only (docs/VPS.md, "Server setups")
+      PROXY_MODE: ${PROXY_MODE:-auto}   # auto | cloudflare-only (docs/INSTALL.md, "Server setups")
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:-}             # optional: the dashboard's own address
+      DASHBOARD_SITE: ${DASHBOARD_DOMAIN:-dashboard-off.localhost}   # Caddy's site name (placeholder when off)
+      DASHBOARD_ALLOWED_IPS: ${DASHBOARD_ALLOWED_IPS:-0.0.0.0/0 ::/0}   # optional: only these addresses may open it (default: all)
     ports:
       - "80:80"
       - "443:443"
@@ -39,6 +43,13 @@ services:
     environment:
       # Trust the visitor address passed on by Caddy — only from Caddy's network.
       TRUSTED_PROXY_CIDR: ${PUBLIC_SUBNET:-172.31.250.0/24}
+    networks: [public]
+
+  dashboard:
+    environment:
+      # Its own web address (optional): Caddy passes on the visitor's address and https. Believed only
+      # from Caddy's network; the SSH tunnel's port is unchanged.
+      DASHBOARD_TRUSTED_PROXY: ${PUBLIC_SUBNET:-172.31.250.0/24}
     networks: [public]
 
 networks:

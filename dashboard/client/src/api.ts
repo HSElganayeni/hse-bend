@@ -5,7 +5,7 @@ export class ApiError extends Error {
   }
 }
 
-// The project environment picked in the menu (docs/PROJECTS.md): '' = the first project's production.
+// The project environment picked in the menu (docs/TECHNICAL.md): '' = the first project's production.
 const PROJECT_KEY = 'hse-project';
 export const currentEnvRef = (): string => localStorage.getItem(PROJECT_KEY) ?? '';
 /** Tells the screens the environment changed (they load its data again; no page reload). */

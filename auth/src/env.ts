@@ -1,4 +1,4 @@
-// The project environment of the current request (docs/PROJECTS.md): its token secret, its
+// The project environment of the current request (docs/TECHNICAL.md): its token secret, its
 // public address, and per-environment values derived from them.
 import { config } from './config.js';
 import { projects } from './db.js';

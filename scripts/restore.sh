@@ -4,7 +4,7 @@
 #   sh scripts/restore.sh --to "2026-11-20 14:05+03"   the DATABASE as it was at that minute (last 7 days);
 #                                                      time without +hh = UTC. Stored files are not changed.
 #   … --to "<time>" --from-offsite                     same, from the off-site copy (e.g. on a new server)
-# From the off-site copy of a daily backup: see docs/VPS.md ("Restore from the off-site copy").
+# From the off-site copy of a daily backup: see docs/INSTALL.md ("Restore from the off-site copy").
 set -eu
 cd "$(dirname "$0")/.."
 . ./scripts/lib.sh

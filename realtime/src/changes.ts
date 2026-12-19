@@ -18,7 +18,7 @@ interface Change {
 
 export let lastDrainAt = 0;
 
-// One LISTEN connection and one drain loop per project environment (docs/PROJECTS.md).
+// One LISTEN connection and one drain loop per project environment (docs/TECHNICAL.md).
 interface EnvState {
   draining: boolean;
   again: boolean;

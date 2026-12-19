@@ -9,7 +9,7 @@ export const config = {
   databaseUrl: required('DATABASE_URL'),
   gatewayUrl: (process.env.GATEWAY_INTERNAL_URL ?? 'http://gateway:8080').replace(/\/$/, ''),
   serviceKey: required('SERVICE_ROLE_KEY'),
-  // other project environments' service keys are derived from it (docs/PROJECTS.md)
+  // other project environments' service keys are derived from it (docs/TECHNICAL.md)
   jwtSecret: required('JWT_SECRET'),
   // Outgoing calls to private / internal addresses are refused (SSRF protection).
   // Only for local development receivers: WEBHOOKS_ALLOW_PRIVATE=true.

@@ -94,7 +94,7 @@ export function ProjectSettings() {
         {isFirst ? (
           <p className="muted small">
             This is the first project: it is the install itself (it also holds the dashboard&apos;s admins). It is in the daily server
-            backup; to move it, use <span className="mono">scripts/backup.sh</span> and <span className="mono">restore.sh</span> (docs/VPS.md).
+            backup; to move it, use <span className="mono">scripts/backup.sh</span> and <span className="mono">restore.sh</span> (docs/INSTALL.md).
           </p>
         ) : (
           <>

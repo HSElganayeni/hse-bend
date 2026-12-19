@@ -1,4 +1,4 @@
-// HSE REST — /rest/v1 for every project environment (docs/PROJECTS.md).
+// HSE REST — /rest/v1 for every project environment (docs/TECHNICAL.md).
 //
 // PostgREST serves one database, so this runs the official PostgREST once per environment
 // (only on 127.0.0.1 inside this container) and forwards each request to the right one, chosen

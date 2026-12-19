@@ -125,9 +125,11 @@ export async function securityCheck(): Promise<SecurityIssue[]> {
     .catch(() => ({ rows: [] as { email: string }[] }));
   for (const a of no2.rows) {
     issues.push({
-      level: config.isProduction ? 'high' : 'warn',
+      level: config.isProduction || config.publicDomain ? 'high' : 'warn',
       object: `dashboard admin ${a.email}`,
-      problem: 'Signs in with a password only (no 2-step).',
+      problem: config.publicDomain
+        ? `Signs in with a password only (no 2-step), and the dashboard is on the internet (${config.publicDomain}).`
+        : 'Signs in with a password only (no 2-step).',
       fix: 'Your account (bottom-left) → 2-step sign-in → Set up.',
     });
   }

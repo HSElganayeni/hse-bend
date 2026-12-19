@@ -1,4 +1,4 @@
-// HSE - BEnd — which project environment a request belongs to (docs/PROJECTS.md). Shared file:
+// HSE - BEnd — which project environment a request belongs to (docs/TECHNICAL.md). Shared file:
 // every service that uses the database has an identical copy in src/ (scripts/sync-shared.sh).
 //
 // The gateway turns /p/<ref>/… into the X-HSE-Project header (and removes any header a client

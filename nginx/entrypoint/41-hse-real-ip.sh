@@ -10,7 +10,7 @@ OUT="$OUT_DIR/realip.conf"
 cidr=$(printf '%s' "${TRUSTED_PROXY_CIDR:-}" | tr -d ' \t\r\n')
 
 # No HTTPS proxy in front (no Caddy): requests from this server itself (e.g. cloudflared, a
-# Cloudflare Tunnel, docs/VPS.md) come from the Docker network's gateway, because the port is only
+# Cloudflare Tunnel, docs/INSTALL.md) come from the Docker network's gateway, because the port is only
 # published on 127.0.0.1. Only from there is the visitor's address taken from CF-Connecting-IP;
 # without that header, or from anywhere else, the address is the connection's own.
 if [ -z "$cidr" ]; then

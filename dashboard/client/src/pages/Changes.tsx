@@ -1,4 +1,4 @@
-// Changes: move database changes and function code dev → staging → production (docs/PROJECTS.md).
+// Changes: move database changes and function code dev → staging → production (docs/TECHNICAL.md).
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, enc, envQuery, switchEnv } from '../api';
 import { confirm, promptText, toast } from '../ui/feedback';
@@ -302,7 +302,7 @@ export function Changes() {
 
           <section className="panel">
             <h3>Backups taken before promoting</h3>
-            <p className="muted small">The last 10 per environment. To put one back: docs/PROJECTS.md, “Moving changes”.</p>
+            <p className="muted small">The last 10 per environment. To put one back: docs/TECHNICAL.md, “Moving changes”.</p>
             {d.envs.every((e) => !d.backups[e.ref]?.length) ? (
               <p className="muted small">None yet.</p>
             ) : (

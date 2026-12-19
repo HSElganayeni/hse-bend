@@ -1,4 +1,4 @@
-// "New keys" for one environment (docs/PROJECTS.md, "Keys"): old keys and tokens are refused,
+// "New keys" for one environment (docs/TECHNICAL.md, "Keys"): old keys and tokens are refused,
 // new ones work, signed-in users stay signed in, saved secrets stay readable.
 // Uses the test project of multiproject.test.mjs (hse-test-mp + hse-test-mp-dev, kept between runs).
 import { dash, env, ok, PREFIX, section, uniq, waitFor } from './lib.mjs';

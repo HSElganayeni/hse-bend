@@ -61,7 +61,7 @@ check "its encryption key is set (PITR_KEY)" sh -c "docker compose exec -T db sh
 check "the backup folder belongs to the database" sh -c "docker compose exec -T db sh -c 'test \"\$(stat -c %U /var/lib/pgbackrest)\" = postgres'"
 
 echo
-echo "HTTPS proxy (deploy/Caddyfile, docs/VPS.md)"
+echo "HTTPS proxy (deploy/Caddyfile, docs/INSTALL.md)"
 caddy_adapt() { # PROXY_MODE file → the config Caddy would run, in that file
   docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e API_DOMAIN=api.example.com -e ACME_EMAIL=a@example.com \
     -e PROXY_MODE="$1" caddy:2.11-alpine caddy adapt --config /etc/caddy/Caddyfile > "$2" 2>/dev/null
@@ -72,6 +72,19 @@ check "valid with PROXY_MODE unset, misspelled, or cloudflare-only" sh -c "grep 
 check "CF-Connecting-IP believed only from Cloudflare's addresses" sh -c "grep -q 'client_ip_headers\":\[\"CF-Connecting-IP' '$CT/auto' && grep -q '173.245.48.0/20' '$CT/auto'"
 check "the lock applies only to the exact value cloudflare-only" grep -qF "{env.PROXY_MODE} == 'cloudflare-only'" "$CT/auto"
 check "the visitor address sent on is Caddy's own reading" grep -q 'client_ip}' "$CT/auto"
+caddy_dash() { # DASHBOARD_DOMAIN file → the config Caddy would run with it (as docker-compose.prod.yml passes it)
+  docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e API_DOMAIN=api.example.com -e ACME_EMAIL=a@example.com \
+    -e DASHBOARD_DOMAIN="$1" -e DASHBOARD_SITE="${1:-dashboard-off.localhost}" -e DASHBOARD_ALLOWED_IPS="${2:-0.0.0.0/0 ::/0}" \
+    caddy:2.11-alpine caddy adapt --config /etc/caddy/Caddyfile > "$3" 2>/dev/null
+}
+caddy_dash '' '' "$CT/doff"; caddy_dash dashboard.example.com '' "$CT/don"; caddy_dash dashboard.example.com '203.0.113.7 198.51.100.0/24' "$CT/dips"
+check "valid with the dashboard address off, on, and with an IP list" sh -c "grep -q '\"routes\"' '$CT/doff' && grep -q '\"routes\"' '$CT/don' && grep -q '\"routes\"' '$CT/dips'"
+check "off: only a placeholder site, which refuses every request" sh -c "grep -q 'dashboard-off.localhost' '$CT/doff' && ! grep -q 'dashboard.example.com' '$CT/doff' && grep -qF \"{env.DASHBOARD_DOMAIN} == ''\" '$CT/doff'"
+check "on: the dashboard gets its own site, sent to the dashboard" sh -c "grep -q 'dashboard.example.com' '$CT/don' && grep -q 'dashboard:3000' '$CT/don'"
+check "IP list: other addresses are refused" sh -c "grep -q '203.0.113.7' '$CT/dips' && grep -q '198.51.100.0/24' '$CT/dips'"
+PROD=$(API_DOMAIN=api.example.com ACME_EMAIL=a@example.com DASHBOARD_DOMAIN=dashboard.example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml config 2>/dev/null)
+check "production: the dashboard trusts addresses only from Caddy's network" sh -c "printf '%s' \"\$1\" | grep -q 'DASHBOARD_TRUSTED_PROXY: 172.31.250.0/24'" _ "$PROD"
+check "without production: the dashboard trusts no forwarded address" sh -c "! docker compose exec -T dashboard env | grep -q DASHBOARD_TRUSTED_PROXY"
 rm -rf "$CT"
 if [ "$FAIL" -gt 0 ]; then echo "✗ $PASS passed, $FAIL failed"; RC=1; else echo "✓ $PASS passed"; fi
 

@@ -1,4 +1,4 @@
-# HSE REST — the official PostgREST (one process per project environment, docs/PROJECTS.md)
+# HSE REST — the official PostgREST (one process per project environment, docs/TECHNICAL.md)
 # behind a small Node.js front that picks the right one for each request.
 FROM postgrest/postgrest:v13.0.4@sha256:a312f4b2e48530a01fc26f5310d547d6c26d087858360e164522e415723a7732 AS postgrest
 

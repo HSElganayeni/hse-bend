@@ -34,5 +34,5 @@ ALTER ROLE hse_auth SET search_path = auth;
 EOSQL
 
 # Everything that belongs to one database (schemas, helpers, secure defaults): shared with the
-# project environments the dashboard creates (docs/PROJECTS.md).
+# project environments the dashboard creates (docs/TECHNICAL.md).
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f /hse-db-setup.sql

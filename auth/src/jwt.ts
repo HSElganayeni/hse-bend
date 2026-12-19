@@ -5,7 +5,7 @@ import type { UserRow } from './users.js';
 import { apiUrl, perEnv } from './env.js';
 import { publicKey, signingKey } from './signing.js';
 
-// Per project environment (docs/PROJECTS.md): its own signing secret and address.
+// Per project environment (docs/TECHNICAL.md): its own signing secret and address.
 const key = () => perEnv('jwt', (e) => new TextEncoder().encode(e.jwtSecret));
 const issuer = () => `${apiUrl()}/auth/v1`;
 

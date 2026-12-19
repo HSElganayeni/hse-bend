@@ -86,7 +86,7 @@ async function handle(req: FastifyRequest, reply: FastifyReply) {
   const m = /^\/functions\/v1\/([^/?]+)(\/[^?]*)?(\?.*)?$/.exec(req.url);
   const name = m?.[1] ?? '';
   if (!NAME_RE.test(name)) return err(reply, 404, 'not_found', 'Function not found');
-  // Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+  // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
   const env = envFor(req.headers['x-hse-project']);
   if (!env) return err(reply, 404, 'project_not_found', 'Project not found');
   const def = getFunction(env, name);

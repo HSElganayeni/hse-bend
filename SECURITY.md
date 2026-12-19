@@ -22,6 +22,6 @@ Only the latest release on `main` gets security fixes. Please update before repo
 ## Running it safely
 
 - Keep `.env` and `backup.env` private (`chmod 600`), never commit them, and keep an off-site backup.
-- Leave the dashboard off the internet: open it through an SSH tunnel (see `docs/VPS.md`).
+- Leave the dashboard off the internet: open it through an SSH tunnel, or if you give it its own address, allow only your IP addresses (`DASHBOARD_ALLOWED_IPS`) and turn on 2-step sign-in (see `docs/INSTALL.md`).
 - Turn on 2-step sign-in for every dashboard admin.
 - Never run the test kit (`sh tests/run.sh`) on a server with real users.

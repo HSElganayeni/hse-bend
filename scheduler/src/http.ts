@@ -68,7 +68,7 @@ export async function call(
   const headers: Record<string, string> = { 'user-agent': 'HSE-Stack/1.0', ...(opts.headers ?? {}) };
   let url: string;
   if (target.kind === 'function') {
-    // the function of the same project environment (docs/PROJECTS.md)
+    // the function of the same project environment (docs/TECHNICAL.md)
     url = `${config.gatewayUrl}${projects.current().path}/functions/v1/${encodeURIComponent(target.name)}`;
     const key = serviceKey();
     headers.apikey = key;

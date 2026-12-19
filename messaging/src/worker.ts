@@ -120,7 +120,7 @@ export async function tick() {
   }
 }
 
-// One queue, listener and pruning per project environment (docs/PROJECTS.md).
+// One queue, listener and pruning per project environment (docs/TECHNICAL.md).
 const states = new Map<string, { running: boolean; again: boolean; client: pg.Client | null; started: boolean }>();
 const state = (id: string) => {
   let st = states.get(id);

@@ -1,4 +1,4 @@
-// Projects and environments (docs/PROJECTS.md): an install always has its first project, which is
+// Projects and environments (docs/TECHNICAL.md): an install always has its first project, which is
 // the existing database (nothing moved) and answers at the API root as before.
 import { dash, db, ok, section } from './lib.mjs';
 

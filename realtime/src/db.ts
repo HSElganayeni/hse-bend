@@ -3,7 +3,7 @@ import { config } from './config.js';
 import { createProjects } from './projects.js';
 import type { Auth } from './jwt.js';
 
-// Every project environment has its own database (docs/PROJECTS.md); `pool` is the current one's.
+// Every project environment has its own database (docs/TECHNICAL.md); `pool` is the current one's.
 export const projects = createProjects({
   databaseUrl: config.databaseUrl,
   masterSecret: config.jwtSecret,

@@ -8,7 +8,7 @@ import type { FnEnv } from './envs.js';
 export type Access = 'signed_in' | 'api_key' | 'public';
 
 export interface FunctionDef {
-  /** the project environment it belongs to (docs/PROJECTS.md) */
+  /** the project environment it belongs to (docs/TECHNICAL.md) */
   env: FnEnv;
   /** unique across environments: <env id>:<name> */
   key: string;

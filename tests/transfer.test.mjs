@@ -1,4 +1,4 @@
-// Export / import a project (docs/PROJECTS.md, "Export and import"): one environment → one
+// Export / import a project (docs/TECHNICAL.md, "Export and import"): one environment → one
 // password-protected file → a new project with the same data, users, files, functions and secrets.
 // Makes two throwaway projects and deletes them at the end.
 import { dash, env, ok, PREFIX, section, totpCode, waitFor } from './lib.mjs';

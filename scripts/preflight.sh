@@ -16,8 +16,10 @@ free_gb=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 [ "${free_gb:-0}" -ge 5 ] && ok "disk: ${free_gb} GB free" || warn "disk: only ${free_gb} GB free"
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   ok "firewall (ufw) is on"
+elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state 2>/dev/null | grep -q running; then
+  ok "firewall (firewalld) is on"
 else
-  warn "firewall: turn on ufw and allow only 22, 80, 443 (docs/VPS.md)"
+  warn "firewall: none found on this server. Allow only 22, 80, 443 here or in your provider's firewall (docs/INSTALL.md)"
 fi
 
 echo "Settings (.env)"
@@ -36,6 +38,22 @@ else
   [ "$(envval API_EXTERNAL_URL)" = "https://$dom" ] && ok "API_EXTERNAL_URL=https://$dom" || no "API_EXTERNAL_URL must be https://$dom"
   case "$(envval SITE_URL)" in https://*) ok "SITE_URL is https" ;; *) no "SITE_URL must start with https:// (your website / app link)" ;; esac
   printf '%s' "$(envval ACME_EMAIL)" | grep -q '@' && ok "ACME_EMAIL set" || no "ACME_EMAIL missing (Let's Encrypt notices)"
+  ddom=$(envval DASHBOARD_DOMAIN)
+  if [ -z "$ddom" ]; then
+    ok "dashboard: SSH tunnel only (no DASHBOARD_DOMAIN)"
+  elif ! printf '%s' "$ddom" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' || [ "$ddom" = "$dom" ]; then
+    no "DASHBOARD_DOMAIN must be its own domain name (e.g. dashboard.example.com), not the API's"
+  else
+    ok "DASHBOARD_DOMAIN=$ddom (the dashboard is on the internet: turn on 2-step sign-in for every admin)"
+    ips=$(envval DASHBOARD_ALLOWED_IPS)
+    if [ -z "$ips" ]; then
+      warn "DASHBOARD_ALLOWED_IPS empty: anyone can reach the dashboard's sign-in page (set your own addresses if they're fixed)"
+    elif printf '%s' "$ips" | grep -q ','; then
+      no "DASHBOARD_ALLOWED_IPS: separate the addresses with spaces, not commas"
+    else
+      ok "DASHBOARD_ALLOWED_IPS: only $ips"
+    fi
+  fi
   case "$(envval PROXY_MODE)" in
     cloudflare-only) warn "PROXY_MODE=cloudflare-only: the API answers ONLY through Cloudflare's proxy (orange cloud); with the grey cloud it stops answering" ;;
     *) ok "works with or without Cloudflare's proxy (orange or grey cloud)" ;;
@@ -77,6 +95,11 @@ if [ -n "$dom" ]; then
       ok "$dom → $addrs"
     fi
   fi
+fi
+ddom=$(envval DASHBOARD_DOMAIN)
+if [ -n "$ddom" ]; then
+  daddrs=$(getent ahosts "$ddom" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+  [ -n "$daddrs" ] && ok "$ddom → $daddrs" || no "$ddom does not resolve yet: add its DNS A (and AAAA) record, like the API's"
 fi
 for p in 80 443; do
   if command -v ss >/dev/null 2>&1 && ss -ltnH "sport = :$p" 2>/dev/null | grep -q .; then

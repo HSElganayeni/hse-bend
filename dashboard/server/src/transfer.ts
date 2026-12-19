@@ -1,4 +1,4 @@
-// Project export / import (docs/PROJECTS.md, "Export and import"): one environment → one file
+// Project export / import (docs/TECHNICAL.md, "Export and import"): one environment → one file
 // the admin downloads, protected by a password they choose; the file → a new project, on this
 // server or another one.
 //

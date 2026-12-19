@@ -5,7 +5,7 @@
 # Cloudflare at all): connections from Cloudflare's addresses pass on the visitor's address in
 # CF-Connecting-IP and only those are believed; everyone else's address is the connection's own.
 #
-# PROXY_MODE in .env (docs/VPS.md, "Server setups"):
+# PROXY_MODE in .env (docs/INSTALL.md, "Server setups"):
 #   anything else / not set ("auto")   as above.
 #   cloudflare-only   also DROP every connection that doesn't come through Cloudflare (hides the
 #                     server from attackers who find its address). Only with the orange cloud: on
@@ -15,6 +15,7 @@
 {
 	email {$ACME_EMAIL}
 	admin off # no local admin API (nothing can change the config at runtime)
+	skip_install_trust # never touch a trust store (the unused dashboard placeholder below gets a local certificate)
 	servers {
 		protocols h1 h2 h3
 		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
@@ -43,6 +44,33 @@
 		# header from Caddy's own network (TRUSTED_PROXY_CIDR).
 		header_up X-Forwarded-For {client_ip}
 		header_up X-Real-IP {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# The dashboard's own address: only if DASHBOARD_DOMAIN is set in .env (docs/INSTALL.md). Not set =
+# the placeholder name (DASHBOARD_SITE, from docker-compose.prod.yml), which gets a local certificate and refuses every request: the dashboard
+# then stays reachable only through the SSH tunnel.
+{$DASHBOARD_SITE:dashboard-off.localhost} {
+	@off expression `{env.DASHBOARD_DOMAIN} == ''`
+	abort @off
+	@not_cloudflare {
+		not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		expression `{env.PROXY_MODE} == 'cloudflare-only'`
+	}
+	abort @not_cloudflare
+	# DASHBOARD_ALLOWED_IPS (optional, addresses or ranges separated by spaces; all when not set): everyone else is refused.
+	@not_allowed {
+		not client_ip {$DASHBOARD_ALLOWED_IPS:0.0.0.0/0 ::/0}
+	}
+	abort @not_allowed
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy dashboard:3000 {
+		header_up X-Forwarded-For {client_ip}
 		header_up X-Forwarded-Proto https
 	}
 }

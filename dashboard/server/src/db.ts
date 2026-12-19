@@ -4,7 +4,7 @@ import { createProjects } from './projects.js';
 // The dashboard is the stack's admin tool, so it connects as the database owner.
 // It is only reachable from 127.0.0.1 and every route requires an admin session.
 //
-// Project environments (docs/PROJECTS.md): `pool` is the database of the environment picked in
+// Project environments (docs/TECHNICAL.md): `pool` is the database of the environment picked in
 // the dashboard (X-HSE-Project header from the browser); `controlPool` is the install's own
 // database, which holds what belongs to the whole server: admins, sessions, activity, alerts,
 // the project list.

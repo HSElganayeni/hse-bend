@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { envApiKey } from './envkeys.js';
 import type { Env } from './projects.js';
 
-// The project environment of the current request (set by db.ts; docs/PROJECTS.md).
+// The project environment of the current request (set by db.ts; docs/TECHNICAL.md).
 let currentEnv: () => Env | undefined = () => undefined;
 export function setEnvSource(fn: () => Env | undefined) {
   currentEnv = fn;
@@ -83,9 +83,11 @@ export const config = {
   },
   jwtSecret: required('JWT_SECRET'),
   projectName: displayName(),
-  // Host names the dashboard answers to (plus any in DASHBOARD_ALLOWED_HOSTS, comma-separated).
+  // Its own web address on the server (optional, e.g. dashboard.example.com; HTTPS by Caddy). Empty = SSH tunnel only.
+  publicDomain: (process.env.DASHBOARD_DOMAIN ?? '').trim().toLowerCase(),
+  // Host names the dashboard answers to (plus its own address and any in DASHBOARD_ALLOWED_HOSTS, comma-separated).
   allowedHosts: new Set(
-    ['localhost', '127.0.0.1', '[::1]', ...(process.env.DASHBOARD_ALLOWED_HOSTS ?? '').split(',')]
+    ['localhost', '127.0.0.1', '[::1]', process.env.DASHBOARD_DOMAIN ?? '', ...(process.env.DASHBOARD_ALLOWED_HOSTS ?? '').split(',')]
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
   ),

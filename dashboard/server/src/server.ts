@@ -32,8 +32,34 @@ import { publish } from './functions-store.js';
 const PUBLIC_API = new Set(['/api/session', '/api/setup', '/api/login', '/api/login/2step', '/api/logout', '/api/join/check', '/api/join']);
 const clientDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
+/**
+ * Who may tell the dashboard the visitor's address: Caddy, on its network (an IPv4 range like
+ * 172.31.250.0/24). Not the network's gateway (its first address): the SSH tunnel's port can arrive from
+ * there, and whoever uses it must not be able to fake an address. Empty or invalid = trust nobody.
+ */
+function trustedProxy(cidr: string): false | ((addr: string) => boolean) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(cidr.trim());
+  if (!m) return false;
+  const bits = Number(m[5]);
+  const parts = m.slice(1, 5).map(Number);
+  if (bits < 8 || bits > 30 || parts.some((n) => n > 255)) return false;
+  const toInt = ([a = 0, b = 0, c = 0, d = 0]: number[]) => ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+  const mask = (0xffffffff << (32 - bits)) >>> 0;
+  const net = (toInt(parts) & mask) >>> 0;
+  const gateway = (net + 1) >>> 0;
+  return (addr: string) => {
+    const a = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+    if (!a) return false;
+    const n = toInt(a.slice(1, 5).map(Number));
+    return ((n & mask) >>> 0) === net && n !== gateway;
+  };
+}
+
 const app = Fastify({
   bodyLimit: 1024 * 1024,
+  // With its own web address the dashboard sits behind Caddy (HTTPS): believe the visitor's address and
+  // "https" only from Caddy's network (DASHBOARD_TRUSTED_PROXY), never from anyone else.
+  trustProxy: trustedProxy(process.env.DASHBOARD_TRUSTED_PROXY ?? ''),
   logger: {
     level: 'info',
     serializers: { req: (req) => ({ method: req.method, url: (req.url ?? '').split('?')[0] }) },
@@ -110,7 +136,7 @@ declare module 'fastify' {
   }
 }
 
-// The project environment picked in the dashboard (docs/PROJECTS.md): the browser sends its ref.
+// The project environment picked in the dashboard (docs/TECHNICAL.md): the browser sends its ref.
 // Everything a page reads or changes then happens in that environment's database and services.
 app.addHook('onRequest', async (req) => {
   // (downloads opened by the browser can't send the header: they carry ?hse_project=)
@@ -202,7 +228,7 @@ async function main(): Promise<void> {
   await writeEnvIndex().catch((e) => app.log.error({ err: e }, 'could not write the environment list'));
   await controlPool.query(`DELETE FROM hse_dashboard.sessions WHERE expires_at < now()`);
   await app.listen({ host: '0.0.0.0', port: config.port });
-  // archived environments whose delete date has come (docs/PROJECTS.md)
+  // archived environments whose delete date has come (docs/TECHNICAL.md)
   setInterval(() => void deleteDueEnvironments(), 60_000).unref();
   await printSetupCodeIfNeeded((m) => console.log(m));
   await projects.forEach(

@@ -1,4 +1,4 @@
--- HSE - BEnd — setup of one database (docs/PROJECTS.md). Runs once in the install's own database
+-- HSE - BEnd — setup of one database (docs/TECHNICAL.md). Runs once in the install's own database
 -- on first start (db/init/00-init.sh) and in every new project environment's database (the dashboard
 -- runs it when the environment is created). The roles it uses already exist (00-init.sh).
 

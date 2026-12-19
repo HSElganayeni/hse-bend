@@ -1,64 +1,54 @@
-# HSE - BEnd on a VPS (Debian)
+# Install HSE BEnd
 
-This guide sets up a production server once, then shows how to update it, back it up, and restore it.
-Your data lives in Docker volumes: updating the code never touches it.
+This guide sets up HSE BEnd on your server once, then shows how to update it, back it up, and restore it.
+Your data lives in Docker volumes: updating never touches it.
+
+**What you need:**
+- A Linux server or VPS (any provider, any recent 64-bit Linux that runs Docker) with at least 2 CPUs, 4 GB of
+  memory and 30 GB of disk, and SSH access.
+- A domain name, for example `example.com`, where you can add DNS records.
+- An email account that can send mail (SMTP), for sign-up and password emails.
 
 **What you get:**
-- Your API at `https://api.your-domain` (HTTPS certificate from Let's Encrypt, renewed automatically).
-- The dashboard is **not** on the internet. You open it through an SSH tunnel from your Mac.
+- Your API at `https://api.example.com` (HTTPS certificate from Let's Encrypt, renewed automatically).
+- The dashboard, either kept off the internet and opened through a secure SSH tunnel (the default), or on its
+  own address like `https://dashboard.example.com` if you prefer (step 5).
 - A daily backup, copied off the server and encrypted.
 
-Run the commands on the server unless a step says "on your Mac".
+Replace `example.com` with your own domain everywhere below. Run the commands on the server unless a step says
+"on your computer".
 
 ---
 
 ## 1. Prepare the server (once)
 
-Log in as root the first time, create your own user (here `admin`: pick any name, and use it below) and give it your SSH key:
+Use your system's own tools for these. Most providers' guides cover them; the exact commands depend on your Linux.
 
-```sh
-adduser admin
-usermod -aG sudo admin
-mkdir -p /home/admin/.ssh && cp ~/.ssh/authorized_keys /home/admin/.ssh/
-chown -R admin:admin /home/admin/.ssh && chmod 700 /home/admin/.ssh
-```
+1. **Your own user with an SSH key** (here `admin`: pick any name, and use it below), allowed to use `sudo`.
+   Check that `ssh admin@SERVER` works from your computer, then **turn off password and root logins** for SSH
+   (`PasswordAuthentication no` and `PermitRootLogin no` in `/etc/ssh/sshd_config`, then restart SSH).
+2. **A firewall that allows only SSH (22), HTTP (80) and HTTPS (443 TCP and UDP).** Your system's firewall or your
+   provider's cloud firewall both work.
+3. **Automatic security updates** turned on.
+4. **git and curl** installed.
+5. **Docker Engine with the Compose plugin**, from Docker's official guide for your system:
+   <https://docs.docker.com/engine/install/>. Then let your user run it, and log out and back in:
 
-Check that `ssh admin@SERVER` works from your Mac **before** the next step. Then switch off password and root logins:
+   ```sh
+   sudo usermod -aG docker admin
+   ```
 
-```sh
-sudo sed -i -e 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' \
-            -e 's/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
-sudo systemctl restart ssh
-```
-
-Firewall (only SSH, HTTP and HTTPS) and automatic security updates:
-
-```sh
-sudo apt update && sudo apt -y upgrade
-sudo apt -y install ufw unattended-upgrades git curl ca-certificates
-sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp
-sudo ufw enable
-sudo dpkg-reconfigure -plow unattended-upgrades     # answer "Yes"
-```
+Check it: `docker compose version` should print a version.
 
 > Docker sets its own firewall rules for published ports. The stack publishes only 80/443 (HTTPS)
 > to the internet. The API's port and the dashboard's port are bound to 127.0.0.1, so they can't be
-> reached from outside even though ufw doesn't list them.
-
-Install Docker (official packages):
-
-```sh
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list
-sudo apt update && sudo apt -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker admin       # log out and back in after this
-```
+> reached from outside even if your firewall doesn't list them.
 
 ## 2. DNS (with or without Cloudflare)
 
-At your DNS provider, point `api.your-domain` to the server: an **A** record (IPv4) and, if the server has
-one, an **AAAA** record (IPv6).
+At your DNS provider, point `api.example.com` to the server: an **A** record (IPv4) and, if the server has
+one, an **AAAA** record (IPv6). Want the dashboard on its own address too (step 5)? Add the same records for
+`dashboard.example.com`.
 
 **The server works the same with or without Cloudflare, and with its proxy on or off.** Nothing to set:
 it recognises Cloudflare's addresses by itself, so it always sees each visitor's real address (rate limits
@@ -76,7 +66,7 @@ and grey.
 | **E. Cloudflare Tunnel**: no open ports (e.g. a machine at home or behind a firewall) | tunnel route → `http://localhost:8000` | Zero Trust → Tunnels | nothing (see below) |
 
 Recommended: **B** to start (simplest), **C** once it works. A–D use this guide as written (Caddy gets the
-HTTPS certificate). The dashboard is never on the internet in any setup (SSH tunnel, step 5).
+HTTPS certificate). The dashboard's own address (step 5) works in A–D the same way.
 
 **Good to know for C and D:**
 - **Get the certificate first on grey** (step 4 issues it), then switch to orange. If the record is already
@@ -89,8 +79,8 @@ HTTPS certificate). The dashboard is never on the internet in any setup (SSH tun
 - Cloudflare's address list is in `deploy/Caddyfile` (it rarely changes: https://www.cloudflare.com/ips/).
 
 **E. Cloudflare Tunnel:** no Caddy and no ports 80/443. Install `cloudflared` on the server, create a
-tunnel in Cloudflare Zero Trust, and route `api.your-domain` → `http://localhost:8000`. Start the stack
-with plain `docker compose up -d --build` (not `deploy.sh`, which adds Caddy), with `API_EXTERNAL_URL=https://api.your-domain`
+tunnel in Cloudflare Zero Trust, and route `api.example.com` → `http://localhost:8000`. Start the stack
+with plain `docker compose up -d --build` (not `deploy.sh`, which adds Caddy), with `API_EXTERNAL_URL=https://api.example.com`
 in `.env`. The gateway believes Cloudflare's visitor address only from the server itself (where
 `cloudflared` runs); from anywhere else it is ignored.
 
@@ -106,12 +96,12 @@ git clone https://github.com/YOUR-ACCOUNT/YOUR-APP.git app     # optional: only 
 cd backend
 bash scripts/generate-secrets.sh      # makes .env with new random secrets
 chmod 600 .env
-nano .env
+nano .env                             # or any text editor
 ```
 
 Is your app's repo private? Give the server read-only access first: on github.com → Settings → Developer
 settings → Fine-grained tokens → *Generate new token*, only that repo, **Contents: Read-only**, then on the
-server `sudo apt -y install gh`, `gh auth login --with-token` (paste it, Enter, Ctrl+D) and `gh auth setup-git`.
+server install the GitHub CLI (<https://cli.github.com>), then `gh auth login --with-token` (paste it, Enter, Ctrl+D) and `gh auth setup-git`.
 
 In `.env`, set:
 
@@ -121,14 +111,15 @@ In `.env`, set:
 | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.prod.yml` (so plain `docker compose …` includes HTTPS) |
 | `COMPOSE_PROJECT_NAME` | a short name, e.g. `myapp` |
 | `PROJECT_DISPLAY_NAME` | e.g. `"My App"` |
-| `API_DOMAIN` | `api.your-domain` |
-| `API_EXTERNAL_URL` | `https://api.your-domain` |
+| `API_DOMAIN` | `api.example.com` |
+| `API_EXTERNAL_URL` | `https://api.example.com` |
 | `SITE_URL` | your website or app link, `https://…` |
 | `ACME_EMAIL` | your email (Let's Encrypt sends expiry warnings here) |
 | `CORS_ALLOWED_ORIGINS` | your website(s), e.g. `https://example.com,https://www.example.com` |
-| `PROJECT_MIGRATIONS_DIR` | `../app/db/migrations` (the project repo's migrations) |
+| `PROJECT_MIGRATIONS_DIR` | `../app/db/migrations` (the project repo's migrations; leave empty if none) |
+| `DASHBOARD_DOMAIN` | optional, e.g. `dashboard.example.com` (step 5); empty = SSH tunnel only |
 
-Moving an existing project from your Mac? Copy its `.env` secrets (at least `JWT_SECRET`, `ANON_KEY`,
+Moving an existing project from another server? Copy its `.env` secrets (at least `JWT_SECRET`, `ANON_KEY`,
 `SERVICE_ROLE_KEY`) so the apps' keys and the saved encrypted settings keep working. Then restore a backup
 (section 7).
 
@@ -140,19 +131,43 @@ sh scripts/deploy.sh        # builds and starts; prints a status report at the e
 ```
 
 The first start takes a few minutes (building images, getting the certificate). Then
-`https://api.your-domain/health` answers `{"status":"ok"}`.
+`https://api.example.com/health` answers `{"status":"ok"}`.
 
-## 5. Open the dashboard (on your Mac)
+## 5. Open the dashboard
+
+The first time, get the one-time setup code on the server:
+
+```sh
+docker compose logs dashboard | grep "SETUP CODE" | tail -1
+```
+
+Then open the dashboard in one of two ways, enter the code, and create your admin account.
+
+**A. Through an SSH tunnel (the default, safest).** The dashboard is not on the internet at all. On your
+computer, run this and leave it running:
 
 ```sh
 ssh -N -L 8001:127.0.0.1:8001 admin@SERVER
 ```
 
-Leave that running and open http://localhost:8001. The first time, create the admin with the setup code:
+Then open http://localhost:8001 in your browser.
 
-```sh
-docker compose logs dashboard | grep "SETUP CODE" | tail -1     # on the server
-```
+**B. On its own address (optional).** Handy if you want to open it from anywhere without a tunnel, or link it
+in the HSE BEnd desktop app.
+
+1. Add the DNS records for `dashboard.example.com` (step 2).
+2. In `.env`, set `DASHBOARD_DOMAIN=dashboard.example.com`.
+3. Optional but recommended: allow only your own addresses, separated by spaces:
+   `DASHBOARD_ALLOWED_IPS=203.0.113.7 198.51.100.0/24`. Everyone else is refused.
+4. Run `sh scripts/deploy.sh`. The dashboard gets its own HTTPS certificate, like the API.
+5. Open https://dashboard.example.com.
+
+With option B, anyone who finds the address can try to sign in, so **turn on 2-step sign-in for every admin
+right after the first sign-in** (Your account, bottom-left). The Security check flags admins without it. The
+SSH tunnel keeps working too. To go back to tunnel only, empty `DASHBOARD_DOMAIN` and deploy again.
+
+**Connect your app:** in the dashboard, **API & Settings → Connect your app** shows the address
+(`https://api.example.com`) and the key to put in your app.
 
 Forgot the dashboard password? `sh scripts/reset-admin.sh` (removes only the dashboard admins).
 
@@ -250,7 +265,7 @@ passes the limit, a backup fails or is late, the database's change log can't be 
 certificate is close to expiring — and again when it's fixed. Email goes through the email (SMTP) settings
 in Authentication; WhatsApp needs an approved Meta template with one value (`{{1}}`) for the alert text.
 Alerts come from the server itself, so if the whole server is down nothing arrives: add a free outside
-uptime check (e.g. Uptime Kuma on another machine, or any uptime service) on `https://api.<domain>/health`.
+uptime check (e.g. Uptime Kuma on another machine, or any uptime service) on `https://api.example.com/health`.
 
 ## Notes
 

@@ -9,8 +9,8 @@ with the same official libraries: you only change the address and the key. There
 outside company in the middle. Your data stays on your server.
 
 - **Free and open source** (Apache-2.0).
-- **Runs anywhere Docker runs:** your laptop for testing, any Linux server or VPS for real use.
-- **Built for people who aren't server experts:** plain words in the dashboard, one command to install,
+- **Runs on your own server:** any Linux server or VPS with Docker.
+- **Built for people who aren't server experts:** plain words in the dashboard, a step-by-step install guide,
   safe updates that never touch your data, and backups that run by themselves.
 
 ## What you get
@@ -28,52 +28,41 @@ outside company in the middle. Your data stays on your server.
 | **Safety** | Daily encrypted backups, off-site copies, undo to any minute of the last 7 days, alerts |
 | **AI help (optional)** | Let an AI tool look at (or, if you allow it, change) your project, with every action logged |
 
-## Try it on your computer (10 minutes)
+## Install
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and git. Then, in a terminal:
+You need a Linux server (any VPS is fine), a domain name, and about 30 minutes. The
+[install guide](docs/INSTALL.md) takes you through it step by step:
 
-```bash
-git clone https://github.com/hs-elganayeni/hse-bend.git
-cd hse-bend
-bash scripts/generate-secrets.sh
-docker compose up -d --build
-```
+1. Prepare the server (security, firewall, Docker).
+2. Point your domain to it, e.g. `api.example.com` (and, if you like, `dashboard.example.com`).
+3. Get HSE BEnd and fill in your settings.
+4. Start it: HTTPS certificates are set up for you.
+5. Open the dashboard, create your admin account, and connect your app.
 
-The first start takes a few minutes. When it's done:
-
-1. Get your one-time setup code: `docker compose logs dashboard | grep "SETUP CODE"`
-2. Open **http://localhost:8001**, enter the code, and create your admin account.
-3. In the dashboard, **API & Settings → Connect your app** shows the address and key to put in your app.
-
-Your app talks to **http://localhost:8000**.
-
-## Put it on a server
-
-Follow [docs/VPS.md](docs/VPS.md): a step-by-step guide for a Debian server, with HTTPS, backups and
-updates. The dashboard stays off the internet; you open it safely through an SSH tunnel.
+Then set up the daily backups (also in the guide).
 
 ## Update
 
+On your server, in the HSE BEnd folder:
+
 ```bash
-git pull
-sh scripts/update-env.sh
-docker compose rm -f -v db-migrate db-project-migrate
-docker compose up -d --build
+sh scripts/deploy.sh
 ```
 
-Your data is kept. On a server, `sh scripts/deploy.sh` does all of this, with a backup first.
+It checks everything, makes a backup, gets the new version, and restarts. Your data is kept.
 
 ## Apps
 
-- **Dashboard:** in your browser.
+- **Dashboard (web):** comes with every install. Open it through a secure SSH tunnel, or give it its own
+  address like `https://dashboard.example.com`: see [Open the dashboard](docs/INSTALL.md#5-open-the-dashboard).
 - **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place.
+  [Download the DMG](https://github.com/hs-elganayeni/hse-bend/releases/latest) (latest release).
 - **iPhone, iPad and Android:** coming soon.
 
 ## Learn more
 
-- [Technical reference](docs/TECHNICAL.md): every service, API and setting.
-- [Server guide](docs/VPS.md): install, back up, restore, update.
-- [Projects and environments](docs/PROJECTS.md): how several projects share one server.
+- [Install guide](docs/INSTALL.md): install, open the dashboard, back up, restore, update.
+- [Technical guide](docs/TECHNICAL.md): how it works, every service, API and setting.
 
 ## Help and contributing
 

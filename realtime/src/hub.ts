@@ -71,7 +71,7 @@ export class Conn {
     public ws: WebSocket,
     public vsn: Vsn,
     public keyAuth: Auth,
-    public env: Env, // the project environment it connected to (docs/PROJECTS.md)
+    public env: Env, // the project environment it connected to (docs/TECHNICAL.md)
   ) {
     this.tokens = config.messagesPerSecond * 2;
   }

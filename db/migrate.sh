@@ -51,7 +51,7 @@ ensure_records "$PSQL"
 
 if [ "$MODE" = "platform" ]; then
   apply_platform "$PSQL" control || exit 1
-  # Every project environment's database (docs/PROJECTS.md) gets the same upgrades.
+  # Every project environment's database (docs/TECHNICAL.md) gets the same upgrades.
   envs=$($PSQL -Atc "SELECT db_name FROM hse_platform.environments WHERE NOT is_default AND status = 'ready'" 2>/dev/null || true)
   for d in $envs; do
     case "$d" in *[!A-Za-z0-9_]*) echo "SKIPPED database $d (unexpected name)"; continue ;; esac

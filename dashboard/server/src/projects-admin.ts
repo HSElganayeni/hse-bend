@@ -1,4 +1,4 @@
-// Projects and environments (docs/PROJECTS.md): list, create a project, add an environment.
+// Projects and environments (docs/TECHNICAL.md): list, create a project, add an environment.
 //
 // A new environment gets its own database, set up exactly like a fresh install's:
 //   1. the database (only the stack's own roles may connect) + the per-database setup (db/database.sql)
@@ -496,7 +496,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     });
   }
 
-  // ------------------------------------------------------------ export / import (docs/PROJECTS.md)
+  // ------------------------------------------------------------ export / import (docs/TECHNICAL.md)
   app.post('/api/environments/:ref/export', async (req) => {
     const ref = (req.params as { ref: string }).ref;
     const password = checkPassword((req.body as { password?: unknown } | undefined)?.password);
@@ -573,7 +573,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // New keys for one environment (docs/PROJECTS.md, "Keys"): its key version goes up, so its
+  // New keys for one environment (docs/TECHNICAL.md, "Keys"): its key version goes up, so its
   // token secret changes. Old anon / service keys and signed-in users' tokens are refused within
   // ~15 s (users stay signed in: their app gets a new token with its refresh token).
   app.post('/api/environments/:ref/reset-keys', async (req) => {

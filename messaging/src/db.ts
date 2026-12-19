@@ -1,7 +1,7 @@
 import { createProjects } from './projects.js';
 import { config } from './config.js';
 
-// Every project environment has its own database (docs/PROJECTS.md); `pool` is the current one's.
+// Every project environment has its own database (docs/TECHNICAL.md); `pool` is the current one's.
 // (No JWT_SECRET here: server code is recognised by the hash of its service key in messaging.settings.)
 export const projects = createProjects({
   databaseUrl: config.databaseUrl,

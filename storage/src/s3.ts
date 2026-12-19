@@ -20,7 +20,7 @@ const s3 = new S3Client({
 });
 const Bucket = config.s3.bucket;
 
-// Files of other project environments live under their own prefix (docs/PROJECTS.md);
+// Files of other project environments live under their own prefix (docs/TECHNICAL.md);
 // the first project keeps its existing keys.
 export const keyOf = (bucketId: string, name: string) => {
   const env = projects.current();

@@ -1,4 +1,4 @@
-// Several projects on one server (docs/PROJECTS.md): a project made in the dashboard gets its own
+// Several projects on one server (docs/TECHNICAL.md): a project made in the dashboard gets its own
 // database, users, files, functions and keys, at <API>/p/<ref>. Nothing crosses between projects.
 // The test project is kept between runs (making one creates a database); its test data is removed.
 import { createClient } from '@supabase/supabase-js';

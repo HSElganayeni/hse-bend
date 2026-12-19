@@ -78,7 +78,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname.startsWith(`${BASE}/api/broadcast`) && req.method === 'POST') {
-      // Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+      // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
       const env = await projects.resolve(req.headers[PROJECT_HEADER]);
       if (!env) return json(res, 404, { error: 'Project not found' });
       return await projects.run(env, () => broadcastRequest(req, res, url));
@@ -145,7 +145,7 @@ server.on('upgrade', (req, socket, head) => {
   };
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname !== `${BASE}/websocket` && url.pathname !== `${BASE}/websocket/`) return deny(404, 'Not Found');
-  // Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+  // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
   projects
     .resolve(req.headers[PROJECT_HEADER])
     .then((env) => (env ? projects.run(env, () => upgrade(req, socket, head, url, env, deny)) : deny(404, 'Not Found')))

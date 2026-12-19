@@ -186,7 +186,7 @@ async function whatsappWebhook(req: http.IncomingMessage, res: http.ServerRespon
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname === '/health') return handle(req, res, url);
-  // Which project environment (docs/PROJECTS.md): set by the gateway from /p/<ref>/…
+  // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
   try {
     const env = await projects.resolve(req.headers[PROJECT_HEADER]);
     if (!env) return send(res, 404, { error: 'Project not found' });

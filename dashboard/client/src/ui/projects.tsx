@@ -1,4 +1,4 @@
-// Projects and environments (docs/PROJECTS.md): the switcher behind the logo, "New project",
+// Projects and environments (docs/TECHNICAL.md): the switcher behind the logo, "New project",
 // and the list in Settings → All projects.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ENV_EVENT, api, currentEnvRef, switchEnv } from '../api';
@@ -214,7 +214,7 @@ const slug = (name: string) =>
     .slice(0, 30)
     .replace(/-+$/, '');
 
-/** Export one environment to an encrypted file (docs/PROJECTS.md, "Export and import"). */
+/** Export one environment to an encrypted file (docs/TECHNICAL.md, "Export and import"). */
 export function ExportModal({ envRef, onClose }: { envRef: string; onClose: () => void }) {
   const [pass, setPass] = useState('');
   const [again, setAgain] = useState('');
@@ -511,7 +511,7 @@ export function useProjectActions() {
   const remove = async (ref: string, whole: boolean, label: string) => {
     if (
       !(await confirm(`Delete ${label} for good?`, {
-        detail: `Its database, users, files and functions are removed. A last backup of the database is kept on the server (docs/PROJECTS.md, "Archive and delete"); files are not in it.`,
+        detail: `Its database, users, files and functions are removed. A last backup of the database is kept on the server (docs/TECHNICAL.md, "Archive and delete"); files are not in it.`,
         typeToConfirm: ref,
         confirmLabel: 'Delete',
       }))

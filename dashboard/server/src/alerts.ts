@@ -11,7 +11,7 @@ import { statfs } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { logActivity } from './admin-auth.js';
 import { config } from './config.js';
-import { controlPool as pool } from './db.js'; // server-wide (docs/PROJECTS.md)
+import { controlPool as pool } from './db.js'; // server-wide (docs/TECHNICAL.md)
 import { bad } from './errors.js';
 import { SERVICE_NAMES, serviceStatus } from './health.js';
 
@@ -95,7 +95,7 @@ async function findProblems(s: AlertSettings): Promise<Problem[]> {
   } else if (daily?.last_ok && hoursAgo(daily.last_ok) >= DAY_H) {
     out.push({ key: 'backup', title: `No backup for ${hoursAgo(daily.last_ok)} hours`, detail: 'Check the cron line for scripts/backup.sh', graceS: 0 });
   } else if (!daily && config.isProduction) {
-    out.push({ key: 'backup', title: 'No backup has run yet', detail: 'Set up the daily backup (docs/VPS.md, Backups)', graceS: DAY_H * 3600 });
+    out.push({ key: 'backup', title: 'No backup has run yet', detail: 'Set up the daily backup (docs/INSTALL.md, Backups)', graceS: DAY_H * 3600 });
   }
   const pitr = runs.get('pitr');
   if (pitr && !pitr.ok) {

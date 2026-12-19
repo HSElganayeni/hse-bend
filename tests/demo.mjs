@@ -21,7 +21,7 @@ async function must(what, p) {
 }
 
 // ---------------------------------------------------------------- one environment
-// The demo's own tables are example content: not recorded as changes to promote (docs/PROJECTS.md).
+// The demo's own tables are example content: not recorded as changes to promote (docs/TECHNICAL.md).
 const quiet = (q) => `SET hse.capture = 'off';\n${q}\n;RESET hse.capture;`;
 
 async function seedEnv(project, envRow, spec, full) {

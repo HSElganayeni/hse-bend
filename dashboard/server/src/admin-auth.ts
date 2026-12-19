@@ -7,7 +7,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import { hashRecovery, matchStep, newRecoveryCodes, newSecret, open, otpauthUri, seal } from './totp.js';
-import { controlPool as pool } from './db.js'; // server-wide (docs/PROJECTS.md)
+import { controlPool as pool } from './db.js'; // server-wide (docs/TECHNICAL.md)
 import { bad, tooMany, unauthorized } from './errors.js';
 
 const COOKIE = 'hse_session';
