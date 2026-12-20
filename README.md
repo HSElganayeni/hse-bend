@@ -55,8 +55,7 @@ It checks everything, makes a backup, gets the new version, and restarts. Your d
 
 - **Dashboard (web):** comes with every install. Open it through a secure SSH tunnel, or give it its own
   address like `https://dashboard.example.com`: see [Open the dashboard](docs/INSTALL.md#5-open-the-dashboard).
-- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place.
-  [Download the DMG](https://github.com/hs-elganayeni/hse-bend/releases/latest) (latest release).
+- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place. Coming soon.
 - **iPhone, iPad and Android:** coming soon.
 
 ## Learn more
@@ -69,13 +68,13 @@ It checks everything, makes a backup, gets the new version, and restarts. Your d
 - Found a bug or have an idea? Open an issue.
 - Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 - Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
-- Like the project? You can support it with GitHub Sponsors (coming soon).
+- Like the project? You can support it on [Open Collective](https://opencollective.com/hselganayeni).
 
 ## Licence and credits
 
 Apache License 2.0: free to use, change and share, also in paid products. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 HSE BEnd is built on great open-source software, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Built by hs-elganayeni with the help of an AI coding assistant (HSE Agent).
+Built by HSElganayeni with the help of an AI coding assistant (HSE Agent).
 
 HSE BEnd is an independent project, not affiliated with or endorsed by Supabase, Inc.

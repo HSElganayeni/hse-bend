@@ -82,6 +82,25 @@ export default async function () {
   ok(stay.length === 1 && both.filter((x) => x.status === 200).length === 1, `at the same moment: one stays (${both.map((x) => x.status)})`);
   await db.query(`DELETE FROM hse_dashboard.admins WHERE id = ANY($1)`, [pair.map((a) => a.id)]);
 
+  section('Admins · delete your own account');
+  {
+    const email = `hse-test-adm-self-${id}@${TEST_DOMAIN}`;
+    const row = (await db.query(`INSERT INTO hse_dashboard.admins (email, password_hash) VALUES ($1, $2) RETURNING id`, [email, await hash(pw)])).rows[0];
+    const sc = cookieOf(await dash('POST', '/api/login', { email, password: pw }, { cookie: null }));
+    const link = (await dash('POST', '/api/admins/invite', { email: `hse-test-adm-selfinv-${id}@${TEST_DOMAIN}`, password: pw }, { cookie: sc })).json?.token;
+    const key = (await db.query(`INSERT INTO hse_dashboard.ai_keys (name, token_hash, created_by) VALUES ($1, $1, $2) RETURNING id`, [`hse-test-ai-self-${id}`, row.id])).rows[0].id;
+    ok((await dash('POST', '/api/account/delete', { password: 'wrong-password-123' }, { cookie: sc })).status === 400, 'refused with a wrong password');
+    ok((await dash('POST', '/api/account/delete', { password: pw }, { cookie: null })).status === 401, 'needs a dashboard sign-in');
+    r = await dash('POST', '/api/account/delete', { password: pw }, { cookie: sc });
+    ok(r.status === 200 && !(await db.query(`SELECT 1 FROM hse_dashboard.admins WHERE id = $1`, [row.id])).rows.length, 'your account is deleted');
+    ok((await dash('GET', '/api/account', undefined, { cookie: sc })).status === 401, 'you are signed out');
+    ok(link && (await dash('POST', '/api/join/check', { token: link }, { cookie: null })).status === 400, 'invite links you made stop working');
+    ok((await db.query(`SELECT revoked_at FROM hse_dashboard.ai_keys WHERE id = $1`, [key])).rows[0]?.revoked_at, 'your AI assistant keys stop working');
+    ok((await db.query(`SELECT 1 FROM hse_dashboard.activity WHERE action = 'admin_deleted_own_account' AND target = $1`, [email])).rows.length === 1, 'it is in the activity log');
+    ok((await as('GET', '/api/account')).status === 200, 'the other admins keep working');
+    await db.query(`DELETE FROM hse_dashboard.ai_keys WHERE id = $1`, [key]);
+  }
+
   const ghost = '00000000-0000-4000-8000-000000000000';
   r = await as('DELETE', `/api/users/${ghost}`);
   ok(r.status >= 400 && !(await db.query(`SELECT 1 FROM hse_dashboard.activity WHERE target = $1 AND action = 'user_deleted'`, [ghost])).rows.length, `something that failed is not in the activity log (${r.status})`);

@@ -85,6 +85,8 @@ check "IP list: other addresses are refused" sh -c "grep -q '203.0.113.7' '$CT/d
 PROD=$(API_DOMAIN=api.example.com ACME_EMAIL=a@example.com DASHBOARD_DOMAIN=dashboard.example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml config 2>/dev/null)
 check "production: the dashboard trusts addresses only from Caddy's network" sh -c "printf '%s' \"\$1\" | grep -q 'DASHBOARD_TRUSTED_PROXY: 172.31.250.0/24'" _ "$PROD"
 check "without production: the dashboard trusts no forwarded address" sh -c "! docker compose exec -T dashboard env | grep -q DASHBOARD_TRUSTED_PROXY"
+check "the dashboard shows the product logo and uses it as the tab icon" sh -c "docker compose exec -T dashboard sh -c 'grep -q \"<svg\" public/logo.svg && grep -q \"rel=.icon. type=.image/svg+xml. href=./logo.svg\" public/index.html'"
+check "the sign-in screen shows the product logo and name" sh -c "docker compose exec -T dashboard sh -c 'grep -lq logo-img public/assets/*.js && grep -lq product-name public/assets/*.js'"
 rm -rf "$CT"
 if [ "$FAIL" -gt 0 ]; then echo "✗ $PASS passed, $FAIL failed"; RC=1; else echo "✓ $PASS passed"; fi
 

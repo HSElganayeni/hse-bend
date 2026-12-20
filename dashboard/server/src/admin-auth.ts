@@ -367,6 +367,32 @@ export async function adminAuthRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
+  // Delete your own admin account (app stores ask for this). The last admin can't: someone must stay
+  // to run the dashboard. Data in the projects is not touched: it belongs to the projects, not to you.
+  app.post('/api/account/delete', async (req, reply) => {
+    const me = requireAdmin(req);
+    await checkPassword(req, me.id, ((req.body ?? {}) as Record<string, unknown>).password);
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const { rows } = await c.query<{ id: string }>('SELECT id FROM hse_dashboard.admins ORDER BY id FOR UPDATE');
+      if (!rows.some((r) => r.id === me.id)) throw unauthorized();
+      if (rows.length < 2) throw bad('You are the only admin. Invite another admin first, or remove the whole install.');
+      await c.query('DELETE FROM hse_dashboard.admin_links WHERE created_by = $1', [me.id]);
+      await c.query('UPDATE hse_dashboard.ai_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL', [me.id]);
+      await c.query('DELETE FROM hse_dashboard.admins WHERE id = $1', [me.id]); // sessions and own links go with it
+      await c.query('COMMIT');
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      c.release();
+    }
+    await logActivity(req, 'admin_deleted_own_account', me.email);
+    reply.clearCookie(COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
   // ---------------------------------------------------------------- Admins (Settings → Admins)
   // Other admins: invite with a one-time link (no email is sent: you pass the link on), make a link to set
   // a new password, turn off someone's 2-step (lost phone), remove. Changes ask for your own password.

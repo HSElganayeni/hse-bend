@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { copy } from '../api';
 import { IconClose } from './icons';
+import { LOGO_URL } from './brand';
 
 export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode; className?: string }) {
   useEffect(() => {
@@ -101,17 +102,29 @@ export function initials(name?: string): string {
     .toUpperCase();
 }
 
-/** Login brand: the project's name, with the product name under it. */
+/** The product name as in the logo: "HSE" regular, the rest semibold. */
+export function ProductName() {
+  const [first, ...rest] = PRODUCT_NAME.replace(' - ', ' ').split(' ');
+  return (
+    <span className="product-name">
+      {first} <b>{rest.join(' ')}</b>
+    </span>
+  );
+}
+
+/** Login brand: the product logo and the project's name, with the product name under it. */
 export function Brand({ name, big }: { name?: string; big?: boolean }) {
   const project = name?.trim() || PRODUCT_NAME;
   return (
     <div className={`brand ${big ? 'big' : ''}`} title={project}>
-      <span className="logo">{initials(project)}</span>
+      {LOGO_URL ? <img className="logo-img" src={LOGO_URL} alt="" /> : <span className="logo">{initials(project)}</span>}
       <span className="brand-text">
         <span className="brand-name" dir="auto">
           {project}
         </span>
-        <span className="brand-sub">{PRODUCT_NAME}</span>
+        <span className="brand-sub">
+          <ProductName />
+        </span>
       </span>
     </div>
   );

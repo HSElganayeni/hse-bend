@@ -91,7 +91,7 @@ Here the folder is `/opt/myapp`: use any name.
 
 ```sh
 sudo mkdir -p /opt/myapp && sudo chown admin:admin /opt/myapp && cd /opt/myapp
-git clone https://github.com/hs-elganayeni/hse-bend.git backend
+git clone https://github.com/HSElganayeni/hse-bend.git backend
 git clone https://github.com/YOUR-ACCOUNT/YOUR-APP.git app     # optional: only if your app has SQL migrations
 cd backend
 bash scripts/generate-secrets.sh      # makes .env with new random secrets

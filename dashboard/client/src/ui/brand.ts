@@ -6,11 +6,11 @@ export { PRODUCT_NAME } from './kit';
 export const COPYRIGHT_OWNER = 'HSE - BEnd';
 export const COPYRIGHT_FROM = 2026;
 /** The logo file in client/public (e.g. '/logo.svg'); empty = the drawn mark. */
-export const LOGO_URL = '';
+export const LOGO_URL = '/logo.svg';
 /** Shown next to the version number; empty once it is a final release. */
 export const RELEASE_STAGE = 'beta';
 /** Where the Donate buttons go; empty = "coming soon". */
-export const DONATE_URL = '';
+export const DONATE_URL = 'https://opencollective.com/hselganayeni';
 
 export const copyrightLine = (now = new Date().getFullYear()) =>
   `© ${COPYRIGHT_FROM}${now > COPYRIGHT_FROM ? `–${now}` : ''} ${COPYRIGHT_OWNER} · Open source (Apache-2.0)`;

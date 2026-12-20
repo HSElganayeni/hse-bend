@@ -53,6 +53,7 @@ export function Account() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [off, setOff] = useState<{ password: string; code: string } | null>(null);
   const [pw, setPw] = useState({ current: '', password: '', again: '' });
+  const [del, setDel] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api
@@ -238,7 +239,48 @@ export function Account() {
               ))}
             </ul>
           </section>
+
+          <section className="panel danger-panel">
+            <h3>Delete your account</h3>
+            <p className="muted small">
+              Removes your admin account from this dashboard. Your projects and their data stay; the other admins keep running
+              them. Links and AI assistant keys you made stop working.
+            </p>
+            <div className="row-actions">
+              <button className="btn danger ghost small" onClick={() => {
+                setError(null);
+                setDel('');
+              }}>
+                Delete my account
+              </button>
+            </div>
+          </section>
         </div>
+      )}
+      {del !== null && (
+        <Modal title="Delete your account" onClose={() => setDel(null)}>
+          <p className="small">This can't be undone. To come back, another admin has to invite you again.</p>
+          <ErrorBox error={error} />
+          <Field label="Password">
+            <input type="password" autoComplete="current-password" value={del} onChange={(e) => setDel(e.target.value)} />
+          </Field>
+          <div className="row-actions">
+            <button
+              className="btn danger small"
+              onClick={() =>
+                run(async () => {
+                  await api.post('/api/account/delete', { password: del });
+                  window.location.assign('/');
+                })
+              }
+            >
+              Delete my account
+            </button>
+            <button className="btn ghost small" onClick={() => setDel(null)}>
+              Cancel
+            </button>
+          </div>
+        </Modal>
       )}
 
       {codes && <Codes codes={codes} onClose={() => setCodes(null)} />}
