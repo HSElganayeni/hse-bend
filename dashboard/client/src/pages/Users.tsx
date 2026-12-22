@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { Badge, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
-import { IconPlus, IconUsers } from '../ui/icons';
+import { IconChevronRight, IconPlus, IconUsers } from '../ui/icons';
 import { confirm, toast } from '../ui/feedback';
 import { Emails, SignInMethods } from './AuthSettings';
 import { BackLink } from '../ui/back';
+import { usePhone } from '../ui/layout';
 
 interface User {
   id: string;
@@ -67,6 +68,8 @@ function UserList() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
+  const phone = usePhone();
+  const [openId, setOpenId] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState<{ id: string; email: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,6 +101,68 @@ function UserList() {
   const banned = (u: User) => !!u.banned_until && new Date(u.banned_until) > new Date();
   const pages = Math.max(1, Math.ceil(total / 50));
 
+  const status = (u: User) => (
+    <>
+      {banned(u) ? (
+        <Badge tone="bad">Banned</Badge>
+      ) : u.email_confirmed_at ? (
+        <Badge tone="ok">Confirmed</Badge>
+      ) : (
+        <Badge tone="warn">Waiting for email</Badge>
+      )}
+    </>
+  );
+  const methods = (u: User) => (
+    <>
+      {(u.providers?.length ? u.providers : ['email']).join(', ')}
+      {u.mfa_enabled && (
+        <>
+          {' '}
+          <Badge tone="ok">2-step</Badge>
+        </>
+      )}
+    </>
+  );
+  const actions = (u: User) => (
+    <>
+      {!u.email_confirmed_at && (
+        <button className="btn ghost small" onClick={() => act(() => api.put(`/api/users/${u.id}`, { email_confirm: true }))}>
+          Confirm
+        </button>
+      )}
+      {u.mfa_enabled && (
+        <button
+          className="btn ghost small"
+          onClick={async () =>
+            (await confirm(`Turn off 2-step verification for ${u.email}? (e.g. they lost access to their email)`)) &&
+            act(() => api.del(`/api/users/${u.id}/factors`))
+          }
+        >
+          Reset 2-step
+        </button>
+      )}
+      <button className="btn ghost small" onClick={() => setNewPassword(u)}>
+        New password
+      </button>
+      <button
+        className="btn ghost small"
+        onClick={() => act(() => api.put(`/api/users/${u.id}`, { ban_duration: banned(u) ? 'none' : '876000h' }))}
+      >
+        {banned(u) ? 'Unban' : 'Ban'}
+      </button>
+      <button
+        className="btn ghost small danger"
+        onClick={async () =>
+          (await confirm(`Delete ${u.email}? Their sessions end immediately.`)) &&
+          act(() => api.del(`/api/users/${u.id}`))
+        }
+      >
+        Delete
+      </button>
+    </>
+  );
+  const shown = users.find((u) => u.id === openId); // phones: the user whose details are open
+
   return (
     <>
       <div className="toolbar">
@@ -117,7 +182,41 @@ function UserList() {
         </button>
       </div>
       <ErrorBox error={error} />
-      <table className="grid">
+      {phone && (
+        <ul className="row-list boxed">
+          {users.map((u) => (
+            <li key={u.id}>
+              <button className="row-open" onClick={() => setOpenId(u.id)}>
+                <span className="row-sum">
+                  <b dir="auto">{u.email || u.id}</b>
+                  <span className="muted small">Last sign-in: {fmt(u.last_sign_in_at)}</span>
+                </span>
+                {status(u)}
+                <IconChevronRight size={16} className="muted" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {phone && shown && (
+        <Modal title={shown.email || 'User'} onClose={() => setOpenId(null)}>
+          <ErrorBox error={error} />
+          <div className="kv">
+            <span>Status</span>
+            <span>{status(shown)}</span>
+            <span>Sign-in</span>
+            <span>{methods(shown)}</span>
+            <span>Created</span>
+            <span>{fmt(shown.created_at)}</span>
+            <span>Last sign-in</span>
+            <span>{fmt(shown.last_sign_in_at)}</span>
+            <span>ID</span>
+            <code>{shown.id}</code>
+          </div>
+          <div className="sheet-actions">{actions(shown)}</div>
+        </Modal>
+      )}
+      {!phone && <table className="grid">
         <thead>
           <tr>
             <th>Email</th>
@@ -135,66 +234,15 @@ function UserList() {
                 {u.email}
                 <div className="muted small mono">{u.id}</div>
               </td>
-              <td>
-                {banned(u) ? (
-                  <Badge tone="bad">Banned</Badge>
-                ) : u.email_confirmed_at ? (
-                  <Badge tone="ok">Confirmed</Badge>
-                ) : (
-                  <Badge tone="warn">Waiting for email</Badge>
-                )}
-              </td>
-              <td className="small">
-                {(u.providers?.length ? u.providers : ['email']).join(', ')}
-                {u.mfa_enabled && (
-                  <>
-                    {' '}
-                    <Badge tone="ok">2-step</Badge>
-                  </>
-                )}
-              </td>
+              <td>{status(u)}</td>
+              <td className="small">{methods(u)}</td>
               <td className="muted small">{fmt(u.created_at)}</td>
               <td className="muted small">{fmt(u.last_sign_in_at)}</td>
-              <td className="right nowrap">
-                {!u.email_confirmed_at && (
-                  <button className="btn ghost small" onClick={() => act(() => api.put(`/api/users/${u.id}`, { email_confirm: true }))}>
-                    Confirm
-                  </button>
-                )}
-                {u.mfa_enabled && (
-                  <button
-                    className="btn ghost small"
-                    onClick={async () =>
-                      (await confirm(`Turn off 2-step verification for ${u.email}? (e.g. they lost access to their email)`)) &&
-                      act(() => api.del(`/api/users/${u.id}/factors`))
-                    }
-                  >
-                    Reset 2-step
-                  </button>
-                )}
-                <button className="btn ghost small" onClick={() => setNewPassword(u)}>
-                  New password
-                </button>
-                <button
-                  className="btn ghost small"
-                  onClick={() => act(() => api.put(`/api/users/${u.id}`, { ban_duration: banned(u) ? 'none' : '876000h' }))}
-                >
-                  {banned(u) ? 'Unban' : 'Ban'}
-                </button>
-                <button
-                  className="btn ghost small danger"
-                  onClick={async () =>
-                    (await confirm(`Delete ${u.email}? Their sessions end immediately.`)) &&
-                    act(() => api.del(`/api/users/${u.id}`))
-                  }
-                >
-                  Delete
-                </button>
-              </td>
+              <td className="right nowrap">{actions(u)}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </table>}
       {!loaded && !error && <Skeleton lines={5} />}
       {loaded && users.length === 0 && (
         <Empty

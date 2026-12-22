@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ENV_EVENT, api, enc, show } from '../api';
-import { Badge, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
+import { Badge, Empty, ErrorBox, Field, Modal, Skeleton, plural } from '../ui/kit';
 import { inProduction, productionNote } from '../ui/projects';
 import { confirm, toast } from '../ui/feedback';
-import { ListPane, useStored } from '../ui/layout';
+import { ListPane, Split, showDetail, usePhone, useStored } from '../ui/layout';
 import { hashParts } from '../ui/palette';
 import {
   IconCheck,
@@ -12,6 +12,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconClose,
+  IconCopy,
   IconDrag,
   IconEdit,
   IconKey,
@@ -44,6 +45,7 @@ interface Column {
   nullable: boolean;
   default: string | null;
   is_identity: boolean;
+  is_generated?: boolean; // worked out by the database: never written
   is_pk: boolean;
   unique?: boolean;
   enum_values?: string[] | null;
@@ -297,6 +299,7 @@ export function Tables() {
   const [tabs, setTabs] = useStored<string[]>('tables:tabs', []);
   const [active, setActive] = useStored<string | null>('tables:active', null);
   const [listOpen, setListOpen] = useStored<boolean>('tables:list', true);
+  const phone = usePhone();
   const [filter, setFilter] = useState('');
   const [designer, setDesigner] = useState<{ mode: 'new' } | { mode: 'edit'; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -320,6 +323,7 @@ export function Tables() {
     if (kept.length !== tabs.length) setTabs(kept);
     if (active && !names.has(active)) setActive(kept.at(-1) ?? null);
     if (!active && kept.length) setActive(kept[0]!);
+    if (!kept.length) showDetail(false);
   }, [tables]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -330,6 +334,7 @@ export function Tables() {
     (name: string) => {
       setTabs(tabs.includes(name) ? tabs : [...tabs, name]);
       setActive(name);
+      showDetail(true);
     },
     [tabs, setTabs, setActive],
   );
@@ -338,7 +343,10 @@ export function Tables() {
       const i = tabs.indexOf(name);
       const next = tabs.filter((t) => t !== name);
       setTabs(next);
-      if (active === name) setActive(next[Math.min(i, next.length - 1)] ?? null);
+      if (active === name) {
+        setActive(next[Math.min(i, next.length - 1)] ?? null);
+        showDetail(false); // phones: back to the list, not on to another table
+      }
     },
     [tabs, active, setTabs, setActive],
   );
@@ -385,8 +393,8 @@ export function Tables() {
   const info = (n: string) => tables?.find((t) => t.name === n);
 
   return (
-    <div className="split">
-      {listOpen && (
+    <Split>
+      {(listOpen || phone) && (
         <ListPane id="tables">
           <div className="list-head">
             <span className="list-title">Tables</span>
@@ -484,7 +492,7 @@ export function Tables() {
           }}
         />
       )}
-    </div>
+    </Split>
   );
 }
 
@@ -855,7 +863,7 @@ function Popover({ children, onClose, align }: { children: ReactNode; onClose: (
 }
 
 // ======================================================================== data grid
-const GUTTER = 48;
+const GUTTER = 68; // tick box + row number
 const EDGE = 6; // px from a cell's right edge where dragging resizes the column
 
 /** Starting width by column type (then the user can drag). */
@@ -903,6 +911,22 @@ function cell(v: unknown) {
   return show(v);
 }
 
+/** A row on a phone: the first telling value as its title, then its key and a few more values. */
+function RowSummary({ row, columns }: { row: Row; columns: Column[] }) {
+  const text = (c: Column) => show(row[c.name]).slice(0, 120);
+  const filled = columns.filter((c) => row[c.name] !== null && row[c.name] !== undefined && row[c.name] !== '');
+  const title = filled.find((c) => !c.is_pk && /char|text/.test(c.type) && !c.type.endsWith('[]')) ?? filled.find((c) => !c.is_pk && c.type !== 'uuid') ?? filled[0];
+  const rest = filled.filter((c) => c !== title).slice(0, 3);
+  return (
+    <span className="row-sum">
+      <b dir="auto">{title ? text(title) : 'Empty row'}</b>
+      <span className="muted small" dir="auto">
+        {rest.map((c) => `${c.name}: ${text(c)}`).join(' · ')}
+      </span>
+    </span>
+  );
+}
+
 function DataGrid(props: {
   table: string;
   columns: Column[];
@@ -917,9 +941,14 @@ function DataGrid(props: {
   const { table, columns, q, sort, page } = props;
   const [rows, setRows] = useState<Row[] | null>(null);
   const [pk, setPk] = useState<string[]>([]);
+  const phone = usePhone();
   const [editing, setEditing] = useState<Row | 'new' | null>(null);
+  const [copying, setCopying] = useState<Row | null>(null); // one row being duplicated: the form opens filled in
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set()); // ticked rows (places on this page)
+  const lastPick = useRef<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Spreadsheet-style: click selects a cell, double-click (or Enter) edits it in place, the row number opens the full form.
+  // Click selects a cell and Enter (or F2) edits it in place; double-click or the row number opens the whole row.
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
   const [inline, setInline] = useState<{ r: number; c: number; value: string } | null>(null);
   const [savingCell, setSavingCell] = useState(false);
@@ -1056,6 +1085,8 @@ function DataGrid(props: {
       setPk(d.primaryKey);
       setSel(null);
       setInline(null);
+      setPicked(new Set());
+      lastPick.current = null;
       const pages = Math.max(1, Math.ceil(d.total / perPage));
       props.onPager({ total: d.total, page, pages, from: d.total ? (page - 1) * perPage + 1 : 0, to: (page - 1) * perPage + d.rows.length });
       setError(null);
@@ -1068,6 +1099,55 @@ function DataGrid(props: {
     void load();
   }, [load]);
 
+  // Ticking rows: Shift also ticks everything between this row and the last one ticked
+  const pick = (i: number, shift: boolean) => {
+    const next = new Set(picked);
+    const on = !picked.has(i);
+    const from = shift && lastPick.current !== null ? lastPick.current : i;
+    for (let k = Math.min(from, i); k <= Math.max(from, i); k++) on ? next.add(k) : next.delete(k);
+    lastPick.current = i;
+    setPicked(next);
+  };
+  const pickedRows = () => [...picked].sort((a, b) => a - b).map((i) => rows![i]!);
+  const act = async (what: 'delete' | 'duplicate') => {
+    const chosen = pickedRows();
+    const n = plural(chosen.length, 'row');
+    if (what === 'delete' && !(await confirm(`Delete ${n}?`, { detail: `This cannot be undone.${productionNote()}`, confirmLabel: `Delete ${n}` }))) return;
+    if (what === 'duplicate' && chosen.length === 1) return setCopying(chosen[0]!);
+    setBusy(true);
+    try {
+      await api.post(`/api/tables/${enc(table)}/rows/${what}`, { pks: chosen.map((r) => Object.fromEntries(pk.map((k) => [k, r[k]]))) });
+      toast(`${n} ${what === 'delete' ? 'deleted' : 'duplicated'}.`);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tick = (i: number) => (
+    <input
+      type="checkbox"
+      className="row-tick"
+      checked={picked.has(i)}
+      aria-label={`Pick row ${(page - 1) * perPage + i + 1}`}
+      onClick={(e) => (e.stopPropagation(), pick(i, e.shiftKey))}
+      onChange={() => undefined /* onClick knows about Shift */}
+    />
+  );
+  const all = !!rows?.length && picked.size === rows.length;
+  const tickAll = (
+    <input
+      type="checkbox"
+      className="row-tick"
+      checked={all}
+      ref={(el) => void (el && (el.indeterminate = picked.size > 0 && !all))}
+      onChange={() => setPicked(new Set(all ? [] : rows!.map((_, i) => i)))}
+      aria-label="Pick every row on this page"
+      title="Pick every row on this page"
+    />
+  );
+
   const headClick = (c: Column) => {
     if (resizing.current) return;
     if (!sort || sort.col !== c.name) props.onSort({ col: c.name, dir: 'asc' });
@@ -1078,8 +1158,49 @@ function DataGrid(props: {
   return (
     <>
       <ErrorBox error={error} />
+      {(picked.size > 0 || (phone && !!rows)) && (
+        <div className={`pick-bar ${picked.size ? 'picking' : ''}`} role="toolbar" aria-label="Picked rows">
+          {phone && pk.length > 0 && !!rows?.length && tickAll}
+          {picked.size > 0 ? (
+            <>
+              <strong>{picked.size} selected</strong>
+              <span className="spacer" />
+              <button className="tb-btn" disabled={busy} onClick={() => void act('duplicate')}>
+                <IconCopy size={14} /> Duplicate
+              </button>
+              <button className="tb-btn bad" disabled={busy} onClick={() => void act('delete')}>
+                <IconTrash size={14} /> Delete
+              </button>
+              <button className="icon-btn" onClick={() => setPicked(new Set())} title="Clear the selection" aria-label="Clear the selection">
+                <IconClose size={15} />
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="muted small">{pk.length ? 'Tap a row to open it' : 'No primary key: read only'}</span>
+              <span className="spacer" />
+              <button className="tb-btn" onClick={() => setEditing('new')}>
+                <IconPlus size={14} /> Row
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="grid-scroll" tabIndex={-1} onKeyDown={onGridKey}>
-        <table
+        {phone && !!rows?.length && (
+          <ul className="row-list">
+            {rows.map((r, i) => (
+              <li key={i} className={picked.has(i) ? 'picked' : ''}>
+                {pk.length > 0 && <label className="row-tick-area">{tick(i)}</label>}
+                <button className="row-open" disabled={!pk.length} onClick={() => setEditing(r)}>
+                  <RowSummary row={r} columns={columns} />
+                  {pk.length > 0 && <IconChevronRight size={16} className="muted" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!phone && <table
           className={`grid data-grid ${nearEdge ? 'at-edge' : ''}`}
           style={{ width: GUTTER + columns.reduce((n, c) => n + widthOf(c), 0) }}
           onPointerMove={onMove}
@@ -1096,6 +1217,7 @@ function DataGrid(props: {
           <thead>
             <tr>
               <th className="gutter">
+                {pk.length > 0 && !!rows?.length && tickAll}
                 <button className="add-row" onClick={() => setEditing('new')} title="Insert a row" aria-label="Insert a row">
                   <IconPlus size={14} />
                 </button>
@@ -1121,13 +1243,14 @@ function DataGrid(props: {
           </thead>
           <tbody>
             {rows?.map((r, i) => (
-              <tr key={i}>
+              <tr key={i} className={picked.has(i) ? 'picked' : ''}>
                 <td
                   className={`gutter ${pk.length ? 'open-row' : ''}`}
                   onClick={() => !resizing.current && pk.length && setEditing(r)}
                   title={pk.length ? 'Open the whole row' : 'This table has no primary key, so rows can only be read here'}
                 >
-                  {(page - 1) * perPage + i + 1}
+                  {pk.length > 0 && tick(i)}
+                  <span className="row-no">{(page - 1) * perPage + i + 1}</span>
                 </td>
                 {columns.map((c, j) => {
                   const isSel = sel?.r === i && sel.c === j;
@@ -1185,7 +1308,7 @@ function DataGrid(props: {
                       onDoubleClick={(e) => {
                         if (resizing.current || edgeAt(e as unknown as React.PointerEvent) >= 0) return;
                         e.stopPropagation();
-                        startEdit(i, j);
+                        if (pk.length) setEditing(r);
                       }}
                     >
                       {cell(r[c.name])}
@@ -1195,7 +1318,7 @@ function DataGrid(props: {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table>}
         {!rows && (
           <div className="pad">
             <Skeleton lines={8} height={16} />
@@ -1216,16 +1339,26 @@ function DataGrid(props: {
           </Empty>
         )}
       </div>
-      {editing && (
+      {(editing || copying) && (
         <RowForm
+          key={copying ? 'copy' : 'row'}
           table={table}
           columns={columns}
           links={props.links}
           row={editing === 'new' ? null : editing}
+          copyOf={copying}
           primaryKey={pk}
-          onClose={() => setEditing(null)}
+          onDuplicate={(r) => {
+            setEditing(null);
+            setCopying(r);
+          }}
+          onClose={() => {
+            setEditing(null);
+            setCopying(null);
+          }}
           onSaved={() => {
             setEditing(null);
+            setCopying(null);
             void load();
           }}
         />
@@ -1980,21 +2113,27 @@ function RowForm(props: {
   columns: Column[];
   links: ForeignKey[];
   row: Row | null;
+  copyOf?: Row | null; // a new row that starts with this one's values
   primaryKey: string[];
+  onDuplicate: (row: Row) => void;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const isNew = props.row === null;
+  const columns = props.columns.filter((c) => !isNew || !c.is_generated);
+  // Values the database fills in by itself stay out of a copy: it gets its own
+  const automatic = (c: Column) => c.is_identity || ((c.is_pk || c.unique) && !!c.default);
   const [fields, setFields] = useState<Record<string, FieldState>>(() =>
     Object.fromEntries(
       props.columns.map((c) => {
-        const v = props.row?.[c.name];
+        const copied = !!props.copyOf && !c.is_generated && !automatic(c);
+        const v = copied ? props.copyOf![c.name] : props.row?.[c.name];
         return [
           c.name,
           {
             value: v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v),
-            isNull: !isNew && v === null,
-            touched: false,
+            isNull: (!isNew || copied) && v === null,
+            touched: copied,
           },
         ];
       }),
@@ -2026,7 +2165,7 @@ function RowForm(props: {
       } else if (c.type === 'boolean') {
         out[c.name] = f.value === 'true';
       } else {
-        if (isNew && f.value === '') continue;
+        if (isNew && f.value === '' && !(props.copyOf?.[c.name] === '')) continue; // (a copied empty text stays empty)
         out[c.name] = f.value;
       }
     }
@@ -2063,10 +2202,10 @@ function RowForm(props: {
   }
 
   return (
-    <Modal title={isNew ? `Insert row into ${props.table}` : `Edit row`} onClose={props.onClose} wide>
+    <Modal title={props.copyOf ? `Duplicate row in ${props.table}` : isNew ? `Insert row into ${props.table}` : `Row in ${props.table}`} onClose={props.onClose} wide>
       <ErrorBox error={error} />
       <div className="form-grid">
-        {props.columns.map((c) => {
+        {columns.map((c) => {
           const f = fields[c.name]!;
           const auto = isNew && (c.is_identity || c.default);
           return (
@@ -2077,7 +2216,7 @@ function RowForm(props: {
             >
               <div className="input-row">
                 {c.type === 'boolean' || c.enum_values ? (
-                  <select value={f.value} disabled={f.isNull} onChange={(e) => set(c.name, { value: e.target.value })}>
+                  <select value={f.value} disabled={f.isNull || c.is_generated} onChange={(e) => set(c.name, { value: e.target.value })}>
                     <option value="">—</option>
                     {(c.enum_values ?? ['true', 'false']).map((v) => (
                       <option key={v} value={v}>
@@ -2096,7 +2235,7 @@ function RowForm(props: {
                 ) : (
                   <input
                     value={f.value}
-                    disabled={f.isNull}
+                    disabled={f.isNull || c.is_generated}
                     placeholder={auto ? 'default' : ''}
                     onChange={(e) => set(c.name, { value: e.target.value })}
                   />
@@ -2106,7 +2245,7 @@ function RowForm(props: {
                     Choose…
                   </button>
                 )}
-                {c.nullable && (
+                {c.nullable && !c.is_generated && (
                   <label className="null-toggle">
                     <input type="checkbox" checked={f.isNull} onChange={(e) => set(c.name, { isNull: e.target.checked })} />
                     NULL
@@ -2119,9 +2258,14 @@ function RowForm(props: {
       </div>
       <div className="modal-actions">
         {!isNew && (
-          <button className="btn danger ghost" onClick={remove} disabled={busy}>
-            Delete row
-          </button>
+          <>
+            <button className="btn danger ghost" onClick={remove} disabled={busy}>
+              Delete
+            </button>
+            <button className="btn ghost" onClick={() => props.onDuplicate(props.row!)} disabled={busy}>
+              Duplicate
+            </button>
+          </>
         )}
         <span className="spacer" />
         <button className="btn" onClick={props.onClose}>

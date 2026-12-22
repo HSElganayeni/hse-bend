@@ -1,6 +1,7 @@
 // Projects and environments (docs/TECHNICAL.md): the switcher behind the logo, "New project",
 // and the list in Settings → All projects.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { ENV_EVENT, api, currentEnvRef, switchEnv } from '../api';
 import { confirm, toast } from './feedback';
 import { okToLeave } from './unsaved';
@@ -110,10 +111,85 @@ export function useProjects(withArchived = false): [Project[] | null, () => void
   return [list, changed];
 }
 
+/** Every project with its environments: tap one to switch to it. */
+function ProjectList({ projects, onClose, onCreate }: { projects: Project[]; onClose: () => void; onCreate: () => void }) {
+  const sel = selectedEnv(projects);
+  return (
+    <>
+      {projects.map((p) => (
+        <div key={p.id} className="project-menu-group">
+          <div className="project-menu-name" dir="auto">
+            {p.name} <span className="muted mono small">{p.ref}</span>
+          </div>
+          {p.environments.map((e) => {
+            const active = sel?.env.ref === e.ref;
+            return (
+              <button
+                key={e.ref}
+                role="menuitemradio"
+                aria-checked={active}
+                className={`project-menu-item ${active ? 'active' : ''}`}
+                disabled={e.status !== 'ready' || active}
+                onClick={async () => {
+                  onClose();
+                  if (await okToLeave('Switch')) switchEnv(e.is_default ? '' : e.ref);
+                }}
+              >
+                <EnvChip kind={e.kind} />
+                <span className="muted small">{e.status === 'ready' ? (active ? 'current' : '') : e.status}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      <div className="project-menu-foot">
+        <button
+          className="btn small primary"
+          onClick={() => {
+            onClose();
+            onCreate();
+          }}
+        >
+          <IconPlus size={14} /> New project
+        </button>
+        <a className="btn small ghost" href="#settings/projects" onClick={onClose}>
+          Manage
+        </a>
+      </div>
+    </>
+  );
+}
+
+/** Phones: the project you are in, in the header; tap it for the others. */
+export function ProjectPill({ fallbackName }: { fallbackName?: string }) {
+  const [projects] = useProjects();
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const sel = projects ? selectedEnv(projects) : null;
+  return (
+    <>
+      <button className="phone-bar-project" aria-label="Change project" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <span className="rail-ellipsis" dir="auto">
+          {sel?.project.name ?? fallbackName ?? 'Project'}
+        </span>
+        {sel && <EnvChip kind={sel.env.kind} />}
+        <IconChevronDown size={14} className="muted" />
+      </button>
+      {open && projects && createPortal(
+        <Modal title="Projects" className="project-sheet" onClose={() => setOpen(false)}>
+          <ProjectList projects={projects} onClose={() => setOpen(false)} onCreate={() => setCreating(true)} />
+        </Modal>,
+        document.body,
+      )}
+      {creating && createPortal(<NewProjectModal onClose={() => setCreating(false)} />, document.body)}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- the logo + switcher
 /** The menu is drawn fixed beside (narrow menu) or under (wide menu) the logo, so a scrolling menu can't cut it off. */
 function menuPlace(el: HTMLElement | null): React.CSSProperties | undefined {
-  if (!el || el.closest('.rail.phone')) return undefined; // the phone menu is wide enough, and it slides
+  if (!el) return undefined;
   const r = el.getBoundingClientRect();
   const wide = !!el.closest('.rail.wide');
   return { position: 'fixed', margin: 0, top: r.top + (wide ? 46 : 0), left: r.left + (wide ? 0 : 44), maxHeight: `calc(100vh - ${Math.round(r.top) + 60}px)` };
@@ -161,46 +237,7 @@ export function ProjectSwitcher({ fallbackName }: { fallbackName?: string }) {
       </button>
       {open && projects && (
         <div className="popover project-menu" role="menu" style={menuPlace(box.current)}>
-          {projects.map((p) => (
-            <div key={p.id} className="project-menu-group">
-              <div className="project-menu-name" dir="auto">
-                {p.name} <span className="muted mono small">{p.ref}</span>
-              </div>
-              {p.environments.map((e) => {
-                const active = sel?.env.ref === e.ref;
-                return (
-                  <button
-                    key={e.ref}
-                    role="menuitemradio"
-                    aria-checked={active}
-                    className={`project-menu-item ${active ? 'active' : ''}`}
-                    disabled={e.status !== 'ready' || active}
-                    onClick={async () => {
-                      setOpen(false);
-                      if (await okToLeave('Switch')) switchEnv(e.is_default ? '' : e.ref);
-                    }}
-                  >
-                    <EnvChip kind={e.kind} />
-                    <span className="muted small">{e.status === 'ready' ? (active ? 'current' : '') : e.status}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-          <div className="project-menu-foot">
-            <button
-              className="btn small primary"
-              onClick={() => {
-                setOpen(false);
-                setCreating(true);
-              }}
-            >
-              <IconPlus size={14} /> New project
-            </button>
-            <a className="btn small ghost" href="#settings/projects" onClick={() => setOpen(false)}>
-              Manage
-            </a>
-          </div>
+          <ProjectList projects={projects} onClose={() => setOpen(false)} onCreate={() => setCreating(true)} />
         </div>
       )}
       {creating && <NewProjectModal onClose={() => setCreating(false)} />}

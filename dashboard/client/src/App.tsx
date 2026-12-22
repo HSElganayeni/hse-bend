@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Login } from './pages/Login';
 import { Join } from './pages/Join';
@@ -20,16 +20,18 @@ import { TopBar } from './ui/topbar';
 import { BackContext } from './ui/back';
 import { ProjectSettings } from './pages/ProjectSettings';
 import { pageTitle } from './ui/kit';
-import { FloatingSql, RailTip, SqlRailButton, useDrag, useStored } from './ui/layout';
+import { FloatingSql, RailTip, SqlRailButton, showDetail, useDrag, usePhone, useStored } from './ui/layout';
+import { PhoneHeader, PhoneTabs, tabLabel, usePhoneTouch } from './ui/phone';
 import { FeedbackHost } from './ui/feedback';
 import { CommandPalette, openPalette } from './ui/palette';
 import { StatusBar } from './ui/statusbar';
 import { inApp } from './app-shell';
 import { clearEdits, noteEdit, okToLeave } from './ui/unsaved';
-import { EnvChip, KIND_LABEL, ProjectSwitcher, ensureProjects, reloadProjects, selectedEnv, useEnvRef, useProjects } from './ui/projects';
+import { KIND_LABEL, ProjectSwitcher, ensureProjects, reloadProjects, selectedEnv, useEnvRef, useProjects } from './ui/projects';
 import {
   IconAccount,
-  IconMenu,
+  IconInfo,
+  IconRefresh,
   IconFunctions,
   IconJobs,
   IconMessaging,
@@ -114,19 +116,6 @@ function pageFromHash(hash = window.location.hash): Page {
   return PAGES.some((p) => p.id === h) || h in EXTRA ? h : 'overview';
 }
 
-// Phones, upright tablets and narrow windows: the menu slides in from the left instead of always taking room.
-const PHONE = '(max-width: 900px)';
-function usePhone(): boolean {
-  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
-  useEffect(() => {
-    const m = window.matchMedia(PHONE);
-    const on = () => setPhone(m.matches);
-    m.addEventListener('change', on);
-    return () => m.removeEventListener('change', on);
-  }, []);
-  return phone;
-}
-
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [hash, setHash] = useState(window.location.hash); // re-renders on page change
@@ -152,6 +141,12 @@ export function App() {
   const showWide = liveW !== null ? liveW >= WIDE_MIN : wide; // names appear while dragging past the minimum
   const phone = usePhone();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [inDetail, setInDetail] = useState(false); // phones: something picked from a page's list is open
+  useEffect(() => {
+    const on = (e: Event) => setInDetail((e as CustomEvent<boolean>).detail);
+    window.addEventListener('hse:detail-state', on);
+    return () => window.removeEventListener('hse:detail-state', on);
+  }, []);
   const [projects] = useProjects();
   const env = useEnvRef(); // switching environment re-opens the page (fresh data) inside the same frame
   const [round, setRound] = useState(0); // Refresh (top bar) opens the page again the same way
@@ -173,6 +168,13 @@ export function App() {
     reloadProjects();
     setRound((n) => n + 1);
   };
+  // phones: Back goes to the list first, then to the page you came from
+  const mainCol = useRef<HTMLDivElement>(null);
+  const goBack = inDetail ? () => showDetail(false) : backTo && !tabLabel(page) ? () => (window.location.hash = backTo.hash) : undefined;
+  const pullSpinner = usePhoneTouch(mainCol, phone && !!session?.admin, { refresh: refreshPage, back: goBack });
+  useLayoutEffect(() => {
+    if (phone) mainCol.current?.querySelector('.content')?.scrollTo(0, 0); // every page starts at its top
+  }, [page, phone]);
   useEffect(() => {
     if (session?.admin) ensureProjects(); // signed in after the page opened
   }, [session?.admin]);
@@ -262,14 +264,13 @@ export function App() {
   return (
     <div className={`app env-${kind}${showBand ? ' env-band' : ''}`} style={{ '--rail-w': `${phone ? 0 : railW}px` } as React.CSSProperties}>
       {phone && (
-        <header className="phone-bar">
-          <button className="icon-btn" aria-label="Open the menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
-            <IconMenu size={20} />
-          </button>
-          <strong className="phone-bar-title">{labelOf(page)}</strong>
-          <span className="phone-bar-project rail-ellipsis">{sel?.project.name ?? session.projectName}</span>
-          {sel && <EnvChip kind={sel.env.kind} />}
-        </header>
+        <PhoneHeader
+          main={mainCol}
+          at={`${page}:${inDetail}:${env}:${round}`}
+          fallbackName={session.projectName}
+          onBack={goBack}
+          backName={inDetail ? 'the list' : backTo?.name}
+        />
       )}
       <div className="layout" data-tauri-drag-region>
         {phone && menuOpen && <div className="phone-menu-bg" onClick={() => setMenuOpen(false)} />}
@@ -277,17 +278,18 @@ export function App() {
           style={phone ? undefined : { width: railW }}
           data-tauri-drag-region
           inert={phone && !menuOpen}
-          // Phone menu: any page link, Search, the SQL editor or another project closes it (even the page already open)
-          onClickCapture={(e) => phone && (e.target as Element).closest('a, .rail-search, .rail-sql, .project-menu-item') && setMenuOpen(false)}
+          // Phone menu: any page link, Search, the SQL editor or Refresh closes it (even the page already open)
+          onClickCapture={(e) => phone && (e.target as Element).closest('a, .rail-search, .rail-sql, .rail-refresh') && setMenuOpen(false)}
         >
-          <ProjectSwitcher fallbackName={session.projectName} />
+          {!phone && <ProjectSwitcher fallbackName={session.projectName} />}
           <button className="rail-btn rail-search" data-tip="Search  ⌘K" aria-label="Search (Ctrl/⌘ + K)" onClick={openPalette}>
             <IconSearch size={17} />
             <span className="rail-label">Search</span>
             <kbd className="rail-label rail-kbd">⌘K</kbd>
           </button>
           <nav>
-            {GROUPS.map((g, i) => (
+            {/* phones: only what has no tab of its own */}
+            {GROUPS.map((g) => (phone ? { ...g, items: g.items.filter((p) => !tabLabel(p.id)) } : g)).filter((g) => g.items.length).map((g, i) => (
               <div className="rail-group" key={i}>
                 {g.heading && <div className="rail-heading">{g.heading}</div>}
                 {g.items.map(link)}
@@ -298,6 +300,13 @@ export function App() {
             <div className="rail-group">
               <SqlRailButton />
               {link(SETTINGS)}
+              {phone && link({ id: 'about', label: 'About & updates', icon: IconInfo })}
+              {phone && ( // for narrow windows with a mouse: nothing to pull down
+                <button className="rail-btn rail-refresh" onClick={refreshPage}>
+                  <IconRefresh size={18} />
+                  <span className="rail-label">Refresh this page</span>
+                </button>
+              )}
             </div>
             <div className="rail-group">
               <a href="#account" className={`rail-btn ${page === 'account' ? 'active' : ''}`} data-tip={`${session.admin.email} · your account`} aria-label="Your account">
@@ -332,10 +341,12 @@ export function App() {
             onDoubleClick={() => setWide(!wide)}
           />
         )}
-        <div className="main-col">
-        <TopBar page={page} onRefresh={refreshPage} />
+        <div className="main-col" ref={mainCol}>
+        {phone && pullSpinner}
+        {!phone && <TopBar page={page} onRefresh={refreshPage} />}
         <BackContext.Provider value={backTo}>
         <main className="content" data-page={page} key={`${env}:${round}`} onInput={noteEdit}>
+          {phone && <h1 className="phone-title">{tabLabel(page) ?? labelOf(page)}</h1>}
           {page === 'overview' && <Overview projectName={session.projectName} />}
           {page === 'tables' && <Tables />}
           {page === 'users' && <Users />}
@@ -355,7 +366,11 @@ export function App() {
         </BackContext.Provider>
         </div>
       </div>
-      <StatusBar admin={session.admin.email} key={`${env}:${round}`} />
+      {phone ? (
+        <PhoneTabs page={page} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
+      ) : (
+        <StatusBar admin={session.admin.email} key={`${env}:${round}`} />
+      )}
       <FloatingSql />
       <RailTip />
       <CommandPalette />

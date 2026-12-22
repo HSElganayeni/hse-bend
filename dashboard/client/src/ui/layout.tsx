@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IconClose, IconDock, IconFloat, IconSql } from './icons';
 import { SqlEditor } from '../pages/SqlEditor';
 
@@ -26,6 +26,73 @@ export function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
     [full],
   );
   return [value, save];
+}
+
+// ---------------------------------------------------------------- phones
+// Phones, upright tablets and narrow windows get the phone layout: tabs at the bottom, one thing per screen.
+const PHONE = '(max-width: 900px)';
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const m = window.matchMedia(PHONE);
+    const on = () => setPhone(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return phone;
+}
+
+/** Phones: go from the list to what was picked (true), or back to the list (false). */
+export const showDetail = (open: boolean) => window.dispatchEvent(new CustomEvent('hse:detail', { detail: open }));
+
+const wasOpen = new Map<string, boolean>(); // per page: Refresh and the tabs come back to the same screen
+/**
+ * A list beside what is picked in it. On phones they are two screens: the list, then the picked thing,
+ * with Back in the header (App.tsx hears `hse:detail-state`).
+ */
+export function Split({ children }: { children: ReactNode }) {
+  const deep = () => window.location.hash.split('/').length > 1; // a link straight to something inside the page
+  const page = useRef(window.location.hash.split('/')[0]!).current;
+  const [open, setOpen] = useState(() => deep() || !!wasOpen.get(page));
+  useEffect(() => {
+    const on = (e: Event) => {
+      const v = (e as CustomEvent<boolean>).detail;
+      setOpen(v);
+      if (!v && deep()) history.replaceState(null, '', page); // the address follows, so Refresh stays on the list
+    };
+    const onHash = () => deep() && setOpen(true);
+    window.addEventListener('hse:detail', on);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('hse:detail', on);
+      window.removeEventListener('hashchange', onHash);
+    };
+  }, []);
+  // the picked thing starts at its top; Back returns to where the list was
+  const box = useRef<HTMLDivElement>(null);
+  const listTop = useRef(0);
+  const scroller = () => (window.matchMedia(PHONE).matches ? box.current?.closest('.content') : null);
+  useLayoutEffect(() => {
+    scroller()?.scrollTo(0, open ? 0 : listTop.current);
+  }, [open]);
+  useEffect(() => {
+    wasOpen.set(page, open);
+    const tell = (v: boolean) => window.dispatchEvent(new CustomEvent('hse:detail-state', { detail: v }));
+    tell(open);
+    return () => void tell(false);
+  }, [open, page]);
+  return (
+    <div
+      ref={box}
+      className={`split ${open ? 'show-detail' : 'show-list'}`}
+      onClickCapture={() => {
+        if (!open) listTop.current = scroller()?.scrollTop ?? 0;
+      }}
+      onClick={(e) => (e.target as Element).closest('.list-pane .list-item') && setOpen(true)}
+    >
+      {children}
+    </div>
+  );
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -181,6 +248,7 @@ export function FloatingSql() {
   }, [open, setOpen]);
   useEffect(() => {
     const o = () => setOpen(true);
+    const shut = () => setOpen(false);
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.code === 'Backquote') {
         e.preventDefault();
@@ -188,9 +256,11 @@ export function FloatingSql() {
       }
     };
     window.addEventListener('hse:sql-open', o);
+    window.addEventListener('hse:sql-close', shut);
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('hse:sql-open', o);
+      window.removeEventListener('hse:sql-close', shut);
       window.removeEventListener('keydown', key);
     };
   }, [open, setOpen]);
@@ -248,7 +318,7 @@ export function FloatingSql() {
           <strong>SQL</strong>
           <span className="muted small">runs as the database owner · Ctrl/⌘ + Enter to run</span>
           <span className="spacer" />
-          <button className="icon-btn" title={docked ? 'Float as a window' : 'Dock at the bottom'} onClick={() => setMode(docked ? 'float' : 'dock')}>
+          <button className="icon-btn sql-dock-btn" title={docked ? 'Float as a window' : 'Dock at the bottom'} onClick={() => setMode(docked ? 'float' : 'dock')}>
             {docked ? <IconFloat size={16} /> : <IconDock size={16} />}
           </button>
           <button className="icon-btn" title="Hide  (Ctrl/⌘ + `)" onClick={() => setOpen(false)}>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { CopyField, ErrorBox, Skeleton } from '../ui/kit';
-import { ListPane } from '../ui/layout';
+import { ListPane, Split } from '../ui/layout';
 import { hashParts } from '../ui/palette';
 import { IconBell, IconDatabase, IconGlobe, IconInfo, IconKey, IconProjects, IconServers, IconUsers, IconSpark } from '../ui/icons';
 import { inApp, openServers } from '../app-shell';
@@ -82,7 +82,7 @@ export function Settings() {
 
   const current = SECTIONS.find((x) => x.id === section)!;
   return (
-    <div className="split">
+    <Split>
       <ListPane id="settings" initial={230}>
         <div className="list-head">
           <span className="list-title">API & Settings</span>
@@ -257,6 +257,6 @@ export function Settings() {
           )}
         </div>
       </div>
-    </div>
+    </Split>
   );
 }

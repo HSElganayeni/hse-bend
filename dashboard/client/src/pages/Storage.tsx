@@ -3,7 +3,7 @@ import { api, ApiError, copy, enc, envHeaders, envQuery } from '../api';
 import { Badge, Empty, ErrorBox, Field, Modal, Skeleton, prettySize } from '../ui/kit';
 import { IconArchive, IconClose, IconFile, IconFolder, IconPlus, IconRefresh, IconStorage, IconUpload } from '../ui/icons';
 import { confirm, promptText } from '../ui/feedback';
-import { ListPane } from '../ui/layout';
+import { ListPane, Split } from '../ui/layout';
 import { BackLink } from '../ui/back';
 
 interface Bucket {
@@ -66,7 +66,7 @@ export function Storage() {
   const bucket = buckets?.find((b) => b.id === selected) ?? null;
 
   return (
-    <div className="split">
+    <Split>
       <ListPane id="buckets">
         <div className="list-head">
           <span className="list-title">Buckets</span>
@@ -113,7 +113,7 @@ export function Storage() {
           }}
         />
       )}
-    </div>
+    </Split>
   );
 }
 

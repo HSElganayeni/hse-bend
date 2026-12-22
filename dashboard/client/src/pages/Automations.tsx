@@ -3,7 +3,7 @@ import { api, ApiError } from '../api';
 import { Badge, CopyField, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
 import { IconCalendar, IconChevronRight, IconClose, IconHook, IconPlay, IconPlus } from '../ui/icons';
 import { confirm, toast } from '../ui/feedback';
-import { ListPane } from '../ui/layout';
+import { ListPane, Split } from '../ui/layout';
 import { hashParts } from '../ui/palette';
 import { BackLink } from '../ui/back';
 
@@ -137,7 +137,7 @@ export function Automations() {
   const current = sel && 'id' in sel ? (sel.kind === 'job' ? jobs?.find((j) => j.id === sel.id)?.name : hooks?.find((h) => h.id === sel.id)?.name) : null;
 
   return (
-    <div className="split">
+    <Split>
       <ListPane id="automations">
         <div className="list-head">
           <span className="list-title">Jobs & Webhooks</span>
@@ -275,7 +275,7 @@ export function Automations() {
           <CopyField value={newSecret} />
         </Modal>
       )}
-    </div>
+    </Split>
   );
 }
 

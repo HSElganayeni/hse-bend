@@ -3,7 +3,7 @@ import { api, ApiError } from '../api';
 import { Badge, CopyField, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
 import { IconFunctions, IconPlus } from '../ui/icons';
 import { confirm, toast } from '../ui/feedback';
-import { ListPane } from '../ui/layout';
+import { ListPane, Split } from '../ui/layout';
 import { hashParts } from '../ui/palette';
 
 type Access = 'signed_in' | 'api_key' | 'public';
@@ -82,7 +82,7 @@ export function Functions() {
   }, [load]);
 
   return (
-    <div className="split">
+    <Split>
       <ListPane id="functions">
         <div className="list-head">
           <span className="list-title">Functions</span>
@@ -129,7 +129,7 @@ export function Functions() {
           }}
         />
       )}
-    </div>
+    </Split>
   );
 }
 

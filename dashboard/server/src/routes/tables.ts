@@ -1,5 +1,5 @@
 // Table editor API: tables, columns, rows, row-level security and policies (schema "public").
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { pool, ident, literal, NAME_RE } from '../db.js';
 import { bad, notFound } from '../errors.js';
@@ -57,6 +57,7 @@ interface ColumnInfo {
   nullable: boolean;
   default: string | null;
   is_identity: boolean;
+  is_generated: boolean; // worked out by the database from other columns: never written
   is_pk: boolean;
   unique: boolean;
   enum_values: string[] | null;
@@ -87,6 +88,7 @@ async function columnsOf(name: string, db: pg.Pool | pg.PoolClient = pool): Prom
             NOT a.attnotnull AS nullable,
             pg_get_expr(d.adbin, d.adrelid) AS default,
             a.attidentity <> '' AS is_identity,
+            a.attgenerated <> '' AS is_generated,
             COALESCE(a.attnum = ANY(i.indkey), false) AS is_pk,
             EXISTS (SELECT 1 FROM pg_constraint u WHERE u.conrelid = c.oid AND u.contype = 'u'
                       AND u.conkey = ARRAY[a.attnum]::int2[]) AS unique,
@@ -606,8 +608,8 @@ export async function tableRoutes(app: FastifyInstance): Promise<void> {
     return { row: rows[0] };
   });
 
-  async function pkWhere(name: string, pk: Record<string, unknown> | undefined, offset: number) {
-    const cols = await columnsOf(name);
+  async function pkWhere(name: string, pk: Record<string, unknown> | undefined, offset: number, known?: ColumnInfo[]) {
+    const cols = known ?? (await columnsOf(name));
     const pkCols = cols.filter((c) => c.is_pk).map((c) => c.name);
     if (!pkCols.length) throw bad('This table has no primary key, so rows cannot be edited here — use the SQL editor');
     if (!pk || pkCols.some((k) => pk[k] === undefined)) throw bad('Missing primary key value');
@@ -645,6 +647,48 @@ export async function tableRoutes(app: FastifyInstance): Promise<void> {
     const { rowCount } = await pool.query(`DELETE FROM public.${ident(name)} WHERE ${where}`, params);
     if (!rowCount) throw notFound('Row not found');
     return { ok: true };
+  });
+
+  // Several rows picked in the grid (one page at most): all of them change, or none.
+  const MAX_PICKED = 100;
+  async function eachPicked(req: FastifyRequest, sqlFor: (cols: ColumnInfo[], where: string) => string): Promise<{ name: string; count: number }> {
+    const name = tableName(req.params);
+    await assertTable(name);
+    const pks = ((req.body ?? {}) as { pks?: unknown }).pks;
+    if (!Array.isArray(pks) || !pks.length) throw bad('Pick at least one row');
+    if (pks.length > MAX_PICKED) throw bad(`Pick at most ${MAX_PICKED} rows at a time`);
+    const cols = await columnsOf(name);
+    const picked = await Promise.all(pks.map((pk) => pkWhere(name, pk as Record<string, unknown>, 0, cols)));
+    const sql = sqlFor(cols, picked[0]!.where);
+    await tx(async (c) => {
+      for (const { params } of picked) {
+        const { rowCount } = await c.query(sql, params);
+        if (!rowCount) throw notFound('A picked row is no longer there. Nothing was changed: refresh and pick again');
+      }
+    });
+    return { name, count: picked.length };
+  }
+
+  app.post('/api/tables/:name/rows/delete', async (req) => {
+    const table = ident(tableName(req.params));
+    const { name, count } = await eachPicked(req, (_cols, where) => `DELETE FROM public.${table} WHERE ${where}`);
+    await logActivity(req, 'rows_deleted', `${name} (${count})`);
+    return { count };
+  });
+
+  // Copies get new automatic values (ids, numbers); every other column is copied as it is, inside the database.
+  app.post('/api/tables/:name/rows/duplicate', async (req) => {
+    const table = ident(tableName(req.params));
+    const { name, count } = await eachPicked(req, (cols, where) => {
+      const copied = cols.filter((c) => !c.is_identity && !c.is_generated && !((c.is_pk || c.unique) && c.default));
+      if (cols.filter((c) => c.is_pk).every((c) => copied.includes(c)))
+        throw bad("This table's primary key isn't filled in automatically. Duplicate one row at a time and type its new key");
+      if (!copied.length) return `INSERT INTO public.${table} SELECT FROM public.${table} WHERE ${where}`;
+      const list = copied.map((c) => ident(c.name)).join(', ');
+      return `INSERT INTO public.${table} (${list}) SELECT ${list} FROM public.${table} WHERE ${where}`;
+    });
+    await logActivity(req, 'rows_duplicated', `${name} (${count})`);
+    return { count };
   });
 
   // ---------------------------------------------------------------- columns
