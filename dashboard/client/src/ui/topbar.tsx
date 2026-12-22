@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { IconDownload, IconHeart, IconInfo, IconRefresh } from './icons';
-import { toast } from './feedback';
 import { DONATE_URL } from './brand';
+import { inPhoneApp } from '../app-shell';
 
 /** onRefresh: loads the open page again (fresh data for the open project), without reloading the window.
  */
@@ -26,16 +26,11 @@ export function TopBar({ page, onRefresh }: { page: string; onRefresh: () => voi
         <IconDownload size={14} />
         <span className="tb-label">{newer ? `Update to ${newer}` : 'Updates'}</span>
       </a>
-      {DONATE_URL ? (
+      {!inPhoneApp() && (
         <a className="tb-item" href={DONATE_URL} target="_blank" rel="noopener noreferrer" title="Support the project">
           <IconHeart size={14} />
           <span className="tb-label">Donate</span>
         </a>
-      ) : (
-        <button className="tb-item" title="Support the project" onClick={() => toast('Donations open soon.')}>
-          <IconHeart size={14} />
-          <span className="tb-label">Donate</span>
-        </button>
       )}
       <a className={`tb-item${page === 'about' ? ' active' : ''}`} href="#about" aria-current={page === 'about' ? 'page' : undefined}>
         <IconInfo size={14} />

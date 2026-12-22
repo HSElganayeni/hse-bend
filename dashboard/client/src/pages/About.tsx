@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBox } from '../ui/kit';
 import { toast } from '../ui/feedback';
-import { IconCheckCircle, IconDownload, IconHeart, IconInfo } from '../ui/icons';
-import { DONATE_URL, LOGO_URL, PRODUCT_NAME, RELEASE_STAGE, copyrightLine } from '../ui/brand';
-import { inApp } from '../app-shell';
+import { IconCheckCircle, IconDownload, IconHeart, IconInfo, IconRules } from '../ui/icons';
+import { DONATE_URL, LOGO_URL, PRIVACY_URL, PRODUCT_NAME, RELEASE_STAGE, copyrightLine } from '../ui/brand';
+import { inApp, inPhoneApp } from '../app-shell';
 import { BackLink } from '../ui/back';
 
 export interface Updates {
@@ -92,34 +92,41 @@ export function About() {
               {RELEASE_STAGE && <span className="badge-stage">{RELEASE_STAGE}</span>}
             </p>
             <div className="row-actions about-actions">
-              <a className="btn small" href={DONATE_URL || undefined} target="_blank" rel="noopener noreferrer" onClick={soon(DONATE_URL, 'Donations open soon.')}>
-                <IconHeart size={14} /> Donate
+              {!inPhoneApp() && (
+                <a className="btn small" href={DONATE_URL || undefined} target="_blank" rel="noopener noreferrer" onClick={soon(DONATE_URL, 'Donations open soon.')}>
+                  <IconHeart size={14} /> Donate
+                </a>
+              )}
+              <a className="btn small" href={PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+                <IconRules size={14} /> Privacy policy
               </a>
             </div>
           </div>
         </div>
-        <div className="about-app">
-          <h3>HSE BEnd app</h3>
-          <p className="small">
-            The app for Mac, Android and iPhone: all your servers in one place, with alerts.
-            {u?.app && <> Latest: <strong>{u.app.version}</strong>.</>}
-            {inApp() && ' The app tells you itself when a newer one is out.'}
-          </p>
-          {u?.app?.notes && <p className="small about-notes">{u.app.notes}</p>}
-          <div className="row-actions">
-            {(
-              [
-                ['Mac', u?.app?.mac],
-                ['Android', u?.app?.android],
-                ['iPhone / iPad', u?.app?.ios],
-              ] as const
-            ).map(([label, link]) => (
-              <a key={label} className="btn small" href={link || undefined} target="_blank" rel="noopener noreferrer" onClick={soon(link, 'Downloads open soon.')}>
-                <IconDownload size={14} /> {label}
-              </a>
-            ))}
+        {!inPhoneApp() && (
+          <div className="about-app">
+            <h3>HSE BEnd app</h3>
+            <p className="small">
+              The app for Mac, Android and iPhone: all your servers in one place, with alerts.
+              {u?.app && <> Latest: <strong>{u.app.version}</strong>.</>}
+              {inApp() && ' The app tells you itself when a newer one is out.'}
+            </p>
+            {u?.app?.notes && <p className="small about-notes">{u.app.notes}</p>}
+            <div className="row-actions">
+              {(
+                [
+                  ['Mac', u?.app?.mac],
+                  ['Android', u?.app?.android],
+                  ['iPhone / iPad', u?.app?.ios],
+                ] as const
+              ).map(([label, link]) => (
+                <a key={label} className="btn small" href={link || undefined} target="_blank" rel="noopener noreferrer" onClick={soon(link, 'Downloads open soon.')}>
+                  <IconDownload size={14} /> {label}
+                </a>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       <section className="panel">

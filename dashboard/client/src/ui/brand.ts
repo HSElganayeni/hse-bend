@@ -12,5 +12,8 @@ export const RELEASE_STAGE = 'beta';
 /** Where the Donate buttons go; empty = "coming soon". */
 export const DONATE_URL = 'https://opencollective.com/hselganayeni';
 
+/** The product's privacy policy (the app stores ask for it inside the app too). */
+export const PRIVACY_URL = 'https://bend.hselganayeni.com/privacy';
+
 export const copyrightLine = (now = new Date().getFullYear()) =>
   `© ${COPYRIGHT_FROM}${now > COPYRIGHT_FROM ? `–${now}` : ''} ${COPYRIGHT_OWNER} · Open source (Apache-2.0)`;

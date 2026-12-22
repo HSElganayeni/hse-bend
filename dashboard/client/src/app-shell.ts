@@ -13,6 +13,10 @@ const app = (): HseApp | undefined => {
 /** True inside the app. */
 export const inApp = (): boolean => !!app();
 
+/** Inside the phone or tablet app (Macs report no touch points). The app stores have their own rules
+ *  there: no donation links and no downloads for other devices. */
+export const inPhoneApp = (): boolean => inApp() && !appTitlebar() && navigator.maxTouchPoints > 0;
+
 /** The Mac app draws no title bar: the page leaves room for the window buttons and is dragged by its gaps. */
 export const appTitlebar = (): boolean => !!app()?.titlebar;
 
@@ -21,6 +25,8 @@ export const openServers = (): void => app()?.servers();
 
 /** Run once at start: app look and the app's "file saved" notes. */
 export function startAppShell(): void {
+  // Android's own bar of buttons is taller than the iPhone's line: the floating tabs keep clear of it
+  if (/Android/.test(navigator.userAgent)) document.documentElement.classList.add('android');
   if (!inApp()) return;
   document.documentElement.classList.add('in-app');
   if (appTitlebar()) document.documentElement.classList.add('hse-titlebar');

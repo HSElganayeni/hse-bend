@@ -959,6 +959,7 @@ button.rail-logo { border: 0; cursor: pointer; font-family: inherit; }
   --tabs-h: calc(62px + var(--tabs-gap)); /* what the bar covers */
   --glass: rgba(34,34,34,.68);
 }
+:root.android { --tabs-gap: calc(env(safe-area-inset-bottom) + 10px); }
 .phone-bar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 20; height: var(--bar-h); display: flex; align-items: center; gap: 10px;
   padding: env(safe-area-inset-top) calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
@@ -1144,6 +1145,7 @@ body.dragging:has(.rail-gap:active) { cursor: col-resize; }
 
 /* Storage: thumbnails, and the picked file shown beside the list */
 .file-thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; background: var(--panel-2); vertical-align: middle; }
+.files-split .grid td { vertical-align: middle; }
 .files-split.with-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 34%); gap: 12px; align-items: start; }
 .files-main { min-width: 0; overflow-x: auto; }
 .grid tr.selected td { background: color-mix(in srgb, var(--accent) 8%, transparent); }

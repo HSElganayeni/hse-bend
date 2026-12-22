@@ -98,6 +98,7 @@ export default async function () {
   const js = /src="(\/assets\/[^"]+\.js)"/.exec(page.text)?.[1];
   const bundle = js ? (await dash('GET', js, undefined, { cookie: null })).text : '';
   ok(bundle.includes('hse-app:download') && bundle.includes('hseApp') && bundle.includes('Open the server list'), 'dashboard has the app shell (Settings → Servers button, download notes)');
+  ok(bundle.includes('hselganayeni.com/privacy'), 'About links to the privacy policy (the app stores ask for it)');
   ok(bundle.includes("What's inside") && bundle.includes('Built with open source') && bundle.includes('pgBackRest'), "About has What's inside and the open-source credits");
   ok(bundle.includes('Refresh: load this page'), 'top bar has Refresh');
 }

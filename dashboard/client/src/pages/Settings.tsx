@@ -170,7 +170,7 @@ export function Settings() {
                   </div>
                   {inApp() ? (
                     <>
-                      <p className="small">Your other servers are listed in the app. Open one to switch; each keeps its own sign-in.</p>
+                      <p className="small">Your other servers and the app lock are in the app's server list. Open a server to switch; each keeps its own sign-in.</p>
                       <div className="row-actions">
                         <button className="btn primary small" onClick={openServers}>
                           <IconServers size={14} /> Open the server list
