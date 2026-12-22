@@ -771,6 +771,7 @@ function TableView(props: {
             key={`${reloadKey}`}
             table={name}
             columns={detail.columns}
+            links={detail.foreignKeys}
             q={query}
             sort={sort}
             onSort={setSort}
@@ -905,6 +906,7 @@ function cell(v: unknown) {
 function DataGrid(props: {
   table: string;
   columns: Column[];
+  links: ForeignKey[];
   q: string;
   sort: { col: string; dir: 'asc' | 'desc' } | null;
   onSort: (s: { col: string; dir: 'asc' | 'desc' } | null) => void;
@@ -921,6 +923,7 @@ function DataGrid(props: {
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
   const [inline, setInline] = useState<{ r: number; c: number; value: string } | null>(null);
   const [savingCell, setSavingCell] = useState(false);
+  const [linking, setLinking] = useState<{ row: Row; link: ForeignKey } | null>(null); // choosing a linked row for a cell
   const perPage = 50;
 
   // Column widths: drag any column's right edge (header or cells); remembered per table in this browser.
@@ -987,6 +990,8 @@ function DataGrid(props: {
     if (!pk.length || !rows?.[r]) return;
     const v = rows[r]![columns[c]!.name];
     setSel({ r, c });
+    const link = pickable(props.links, columns[c]!.name);
+    if (link) return setLinking({ row: rows[r]!, link });
     setInline({ r, c, value: v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v) });
   };
   const commitEdit = async () => {
@@ -1016,8 +1021,14 @@ function DataGrid(props: {
       setSavingCell(false);
     }
   };
+  const saveLink = async (value: string | null) => {
+    const { row, link } = linking!;
+    await api.patch(`/api/tables/${enc(table)}/rows`, { pk: Object.fromEntries(pk.map((k) => [k, row[k]])), values: { [link.column]: value } });
+    setLinking(null);
+    void load(); // (a trigger may have changed other columns)
+  };
   const onGridKey = (e: React.KeyboardEvent) => {
-    if (inline || !sel || !rows) return;
+    if (inline || linking || !sel || !rows) return;
     const move = (dr: number, dc: number) => {
       e.preventDefault();
       setSel({ r: Math.min(rows.length - 1, Math.max(0, sel.r + dr)), c: Math.min(columns.length - 1, Math.max(0, sel.c + dc)) });
@@ -1209,6 +1220,7 @@ function DataGrid(props: {
         <RowForm
           table={table}
           columns={columns}
+          links={props.links}
           row={editing === 'new' ? null : editing}
           primaryKey={pk}
           onClose={() => setEditing(null)}
@@ -1216,6 +1228,16 @@ function DataGrid(props: {
             setEditing(null);
             void load();
           }}
+        />
+      )}
+      {linking && (
+        <LinkPicker
+          table={table}
+          link={linking.link}
+          current={linking.row[linking.link.column]}
+          nullable={!!columns.find((c) => c.name === linking.link.column)?.nullable}
+          onPick={saveLink}
+          onClose={() => setLinking(null)}
         />
       )}
     </>
@@ -1858,9 +1880,105 @@ function inlineValue(c: Column, text: string): unknown {
   return text;
 }
 
+/** The link of a column whose rows can be listed (the app's users, or a table of yours). */
+const pickable = (links: ForeignKey[], column: string) =>
+  links.find((f) => f.column === column && (f.table === 'auth.users' || !f.table.includes('.')));
+
+/** Choose the row a linked column points at: users by email, other tables by name. */
+function LinkPicker(props: {
+  table: string;
+  link: ForeignKey;
+  current: unknown;
+  nullable: boolean;
+  onPick: (value: string | null) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  const { link, onClose } = props;
+  const users = link.table === 'auth.users';
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<{ rows: { value: string; label: string | null }[]; more: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let old = false;
+    const t = setTimeout(
+      () =>
+        api
+          .get<{ rows: { value: string; label: string | null }[]; more: boolean }>(`/api/tables/${enc(props.table)}/links/${enc(link.column)}?q=${encodeURIComponent(q)}`)
+          .then((d) => !old && (setFound(d), setError(null)))
+          .catch((e: Error) => !old && setError(e.message)),
+      q ? 250 : 0,
+    );
+    return () => {
+      old = true;
+      clearTimeout(t);
+    };
+  }, [q, props.table, link.column]);
+  // Escape closes only this window, not the row form under it
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [onClose]);
+  const pick = async (value: string | null) => {
+    setBusy(true);
+    try {
+      await props.onPick(value);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const current = props.current === null || props.current === undefined ? null : String(props.current);
+  return createPortal(
+    <Modal title={users ? 'Choose a user' : `Choose a row of ${link.table}`} onClose={onClose}>
+      <ErrorBox error={error} />
+      <input
+        autoFocus
+        value={q}
+        dir="auto"
+        onChange={(e) => setQ(e.target.value)}
+        placeholder={users ? 'Search by email or ID' : 'Search by name or ID'}
+        aria-label="Search"
+      />
+      <div className="link-list">
+        {found?.rows.map((r) => (
+          <button key={r.value} type="button" className="pop-item" disabled={busy} aria-pressed={r.value === current} onClick={() => void pick(r.value)}>
+            <span className="link-row">
+              <span dir="auto">{r.label || (users ? '(no email)' : r.value)}</span>
+              {(users || r.label) && <span className="muted small mono">{r.value}</span>}
+            </span>
+            {r.value === current && <IconCheck size={14} />}
+          </button>
+        ))}
+        {!found && !error && <Skeleton lines={4} />}
+        {found && !found.rows.length && <p className="muted small">{q ? 'Nothing matches your search.' : users ? 'No users yet.' : 'No rows yet.'}</p>}
+        {found?.more && <p className="muted small">Showing the first 50. Search to find others.</p>}
+      </div>
+      <div className="modal-actions">
+        {props.nullable && current !== null && (
+          <button className="btn ghost" disabled={busy} onClick={() => void pick(null)}>
+            Clear (NULL)
+          </button>
+        )}
+        <span className="spacer" />
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Modal>,
+    document.body,
+  );
+}
+
 function RowForm(props: {
   table: string;
   columns: Column[];
+  links: ForeignKey[];
   row: Row | null;
   primaryKey: string[];
   onClose: () => void;
@@ -1884,6 +2002,7 @@ function RowForm(props: {
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState<ForeignKey | null>(null);
 
   const set = (name: string, patch: Partial<FieldState>) =>
     setFields((f) => ({ ...f, [name]: { ...f[name]!, ...patch, touched: true } }));
@@ -1982,6 +2101,11 @@ function RowForm(props: {
                     onChange={(e) => set(c.name, { value: e.target.value })}
                   />
                 )}
+                {pickable(props.links, c.name) && (
+                  <button type="button" className="btn small" onClick={() => setChoosing(pickable(props.links, c.name)!)}>
+                    Choose…
+                  </button>
+                )}
                 {c.nullable && (
                   <label className="null-toggle">
                     <input type="checkbox" checked={f.isNull} onChange={(e) => set(c.name, { isNull: e.target.checked })} />
@@ -2007,6 +2131,19 @@ function RowForm(props: {
           {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
+      {choosing && (
+        <LinkPicker
+          table={props.table}
+          link={choosing}
+          current={fields[choosing.column]!.isNull ? null : fields[choosing.column]!.value || null}
+          nullable={!!props.columns.find((c) => c.name === choosing.column)?.nullable}
+          onPick={(v) => {
+            set(choosing.column, { value: v ?? '', isNull: v === null });
+            setChoosing(null);
+          }}
+          onClose={() => setChoosing(null)}
+        />
+      )}
     </Modal>
   );
 }

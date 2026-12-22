@@ -6,7 +6,7 @@ import { api } from '../api';
 import { Empty, ErrorBox, Field, Skeleton } from '../ui/kit';
 import { hashParts } from '../ui/palette';
 import { IconDownload, IconKey, IconArchive, IconTrash, IconWarning } from '../ui/icons';
-import { EnvTable, ExportModal, ImportModal, KIND_LABEL, selectedEnv, useProjectActions, useProjects } from '../ui/projects';
+import { EnvTable, ExportModal, ImportModal, ImportReportModal, KIND_LABEL, selectedEnv, useProjectActions, useProjects } from '../ui/projects';
 import { BackLink } from '../ui/back';
 
 const refFromHash = () => hashParts()[1] ?? '';
@@ -30,6 +30,7 @@ export function ProjectSettings() {
   const [name, setName] = useState('');
   const [exporting, setExporting] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [report, setReport] = useState<string | null>(null);
   const [ref, setRef] = useState(refFromHash);
   useEffect(() => {
     const on = () => setRef(refFromHash());
@@ -91,6 +92,16 @@ export function ProjectSettings() {
 
       <section className="panel">
         <h3>Backup &amp; export</h3>
+        {p.environments
+          .filter((e) => e.has_import_report)
+          .map((e) => (
+            <p className="muted small" key={e.ref}>
+              This project was imported from Supabase.{' '}
+              <button className="link-btn" onClick={() => setReport(e.ref)}>
+                Import report
+              </button>
+            </p>
+          ))}
         {isFirst ? (
           <p className="muted small">
             This is the first project: it is the install itself (it also holds the dashboard&apos;s admins). It is in the daily server
@@ -201,6 +212,7 @@ export function ProjectSettings() {
         )}
       </section>
       {exporting && <ExportModal envRef={exporting} onClose={() => setExporting(null)} />}
+      {report && <ImportReportModal envRef={report} onClose={() => setReport(null)} />}
       {importing && <ImportModal onClose={() => setImporting(false)} />}
     </div>
   );

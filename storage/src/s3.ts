@@ -47,6 +47,7 @@ export async function getObject(key: string, range?: string) {
   return {
     body: r.Body as Readable,
     contentLength: r.ContentLength,
+    contentType: r.ContentType,
     contentRange: r.ContentRange,
     eTag: r.ETag,
     lastModified: r.LastModified,

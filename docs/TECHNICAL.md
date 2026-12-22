@@ -184,7 +184,8 @@ Supabase Edge Functions: `supabase.functions.invoke('name', { body })`.
 - Handler: `Deno.serve(async (req) => Response.json({...}))` or `export default async (req) => …`.
 - Imports: Node built-ins (`node:crypto`, …) and `@supabase/supabase-js` (`npm:` / `jsr:` / esm.sh forms work).
 - Always set: `SUPABASE_URL` (reaches the stack through the gateway), `SUPABASE_ANON_KEY`, `SUPABASE_PUBLIC_URL`;
-  `SUPABASE_SERVICE_ROLE_KEY` unless turned off per function. Your secrets: `Deno.env.get('NAME')`.
+  `SUPABASE_SERVICE_ROLE_KEY` unless turned off per function. The same keys also come under Supabase's newer names:
+  `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_PUBLISHABLE_KEYS` / `SUPABASE_SECRET_KEYS` (JSON, `{"default": key}`). Your secrets: `Deno.env.get('NAME')`.
 - Who can call it, per function: **signed-in users** (default; session checked), **anyone with the app key**,
   or **public** (webhooks — check the sender's signature in your code).
 - Every deploy is a version; roll back from the Versions tab. Logs (incl. `console.log`) in the Logs tab.
@@ -661,6 +662,42 @@ the extra ones); `REST_MEM_LIMIT` (default 512m) is enough for dozens.
 Nothing moves. The existing database stays exactly where it is and is registered as the
 first project's `production` environment, with its current keys and address. The upgrade
 only adds the project list (`hse_platform.projects`, `hse_platform.environments`).
+
+### Import from Supabase
+
+API & Settings → All projects → **Import from Supabase…** copies a Supabase project into a **new** project
+here. The Supabase project is only read. You give it:
+
+- **Database address:** Supabase → Connect → **Session pooler** (port 5432), with your database password.
+  The direct address needs IPv6 and the transaction pooler (6543) can't be copied from.
+- **Project URL + service key:** only needed to copy the files.
+- **Access token (optional):** Supabase → Account → Access Tokens, one that can only read. It lets the import also read
+  the Edge Functions, their secrets and the sign-in settings. None of these three is saved.
+
+| Copied | Set up again by you |
+|---|---|
+| Your schemas: tables, rows, views, functions, enums, sequences, indexes, links, grants, access rules | Users without an email (phone, anonymous), open sessions (they sign in again) |
+| Users with the same ids and passwords, Google / Apple links, authenticator apps | Secrets Supabase hides: the email server password, Google's client secret, Apple's key, secret values of Edge Functions |
+| Storage buckets, files, file access rules | Edge Functions that import other libraries or files (saved as drafts, the report says which import), packed ones |
+| Triggers on `auth.users`, realtime switches | Vault secrets, SMS sign-in, captcha, auth hooks |
+| Database webhooks, scheduled jobs (pg_cron) | Jobs that call a web address are copied **off**: check their body and headers, then turn on |
+| With the token: Edge Functions that run here, their secrets (where Supabase gives the value), sign-in settings, email texts | |
+
+Links to public files kept in your rows (`https://….supabase.co/storage/v1/object/public/…`) are switched to this
+server's address, when the files are copied too. Other mentions of the old address are listed in the report.
+
+The report is kept with the project: All projects → **Import report** (also in the project's Settings).
+
+Edge Functions run on Node here, not Deno. `Deno.serve`, `Deno.env.get` and `@supabase/supabase-js` work as they
+are; other imports (`npm:stripe`, `deno.land/std`, a `_shared` folder) have to be changed by hand. A function
+with "verify JWT" on becomes "anyone with the app key", with it off "public".
+
+Where this server is stricter than Supabase, the report says so: tables whose access rules were off are
+switched **on** (no rows through the API until you add a rule), and functions that run as their owner get the
+limited owner `hse_definer`. Read the report before pointing your app at the new project. It gets new keys.
+
+Only import a project you trust: its database code runs on this server. If the dashboard restarts during an
+import, delete the new project and import again.
 
 ## Roadmap
 

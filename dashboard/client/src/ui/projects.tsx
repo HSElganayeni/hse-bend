@@ -19,6 +19,7 @@ export interface Environment {
   archived_at?: string | null;
   delete_at?: string | null;
   keys_reset_at?: string | null;
+  has_import_report?: boolean;
   apiUrl: string;
 }
 export interface Project {
@@ -347,6 +348,236 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A new project copied from a Supabase project: tables, users and files. */
+interface SupaCheck { schemas: string[]; tables: number; rows: number; users: number; usersWithoutEmail: number; buckets: number; files: number; fileBytes: number; functions: number; jobs: number; webhooks: number; warnings: string[] }
+interface SupaJob { state: 'running' | 'done' | 'failed'; step: string; warnings: string[]; error?: string; result?: { tables: number; users: number; files: number; functions: number; webhooks: number; jobs: number }; at?: string }
+/** What an import from Supabase did, and what is left to do. */
+function ImportReport({ job }: { job: SupaJob }) {
+  return (
+    <>
+      {job.state === 'done' && job.result && (
+        <p>
+          <b>Done:</b> {plural(job.result.tables, 'table')}, {plural(job.result.users, 'user')}, {plural(job.result.files, 'file')}, {plural(job.result.functions, 'function')}, {plural(job.result.webhooks, 'webhook')}, {plural(job.result.jobs, 'job')}. The
+          project has new keys: put them in your app.
+        </p>
+      )}
+      {job.state === 'failed' && (
+        <p style={{ color: 'var(--warn)' }}>
+          <b>The import failed:</b> {job.error}
+          <br />
+          <span className="small">Delete the new project, fix the cause and import again.</span>
+        </p>
+      )}
+      {!!job.warnings.length && (
+        <>
+          <p>
+            <b>To look at:</b>
+          </p>
+          <ul className="small">
+            {job.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The report of a finished import, kept with the project. */
+export function ImportReportModal({ envRef, onClose }: { envRef: string; onClose: () => void }) {
+  const [job, setJob] = useState<SupaJob | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .get<SupaJob>(`/api/projects/supabase/import/${envRef}`)
+      .then(setJob)
+      .catch((e: Error) => setError(e.message));
+  }, [envRef]);
+  return (
+    <Modal
+      title="Import report"
+      onClose={onClose}
+      footer={
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      {job?.at && <p className="muted small">Imported from Supabase on {new Date(job.at).toLocaleString()}</p>}
+      {job && <ImportReport job={job} />}
+      {!job && !error && <p className="muted">Loading…</p>}
+      <ErrorBox error={error} />
+    </Modal>
+  );
+}
+
+export function SupabaseImportModal({ onClose }: { onClose: () => void }) {
+  const [dbUrl, setDbUrl] = useState('');
+  const [projectUrl, setProjectUrl] = useState('');
+  const [serviceKey, setServiceKey] = useState('');
+  const [accessToken, setAccessToken] = useState('');
+  const [name, setName] = useState('');
+  const [ref, setRef] = useState('');
+  const [refTouched, setRefTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [found, setFound] = useState<SupaCheck | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const [job, setJob] = useState<SupaJob | null>(null);
+  const shownRef = refTouched ? ref : slug(name);
+  const source = { dbUrl, projectUrl, serviceKey, accessToken };
+  const working = busy || job?.state === 'running' || (!!running && !job);
+
+  // Progress: asked for until the job is over (the import goes on if this window is closed).
+  useEffect(() => {
+    if (!running) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stop = false;
+    const ask = async () => {
+      try {
+        const j = await api.get<SupaJob>(`/api/projects/supabase/import/${running}`);
+        if (stop) return;
+        setJob(j);
+        if (j.state !== 'running') return changed();
+      } catch (e) {
+        if (!stop) setError((e as Error).message);
+      }
+      if (!stop) timer = setTimeout(ask, 2000);
+    };
+    void ask();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [running]);
+
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const check = () => act(async () => setFound(await api.post<SupaCheck>('/api/projects/supabase/check', source)));
+  const start = () =>
+    act(async () => {
+      await api.post('/api/projects/supabase/import', { ...source, name, ref: shownRef });
+      setRunning(shownRef);
+      setDbUrl('');
+      setServiceKey('');
+      setAccessToken('');
+    });
+  const edit = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    set(e.target.value);
+    setFound(null);
+  };
+
+  return (
+    <Modal
+      title="Import from Supabase"
+      onClose={() => !busy && onClose()}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>
+            {running ? 'Close' : 'Cancel'}
+          </button>
+          {job?.state === 'done' && (
+            <button
+              className="btn primary"
+              onClick={() => {
+                onClose();
+                switchEnv(running!);
+              }}
+            >
+              Open the project
+            </button>
+          )}
+          {!running && !found && (
+            <button className="btn primary" onClick={check} disabled={busy || !dbUrl.trim()}>
+              {busy ? 'Checking…' : 'Check'}
+            </button>
+          )}
+          {!running && found && (
+            <button className="btn primary" onClick={start} disabled={busy || !name.trim() || !shownRef}>
+              {busy ? 'Starting…' : 'Import'}
+            </button>
+          )}
+        </>
+      }
+    >
+      {!running && (
+        <>
+          <p className="muted small">
+            Copies a Supabase project into a new project here: tables and data, access rules, users (same passwords), files, webhooks
+            and scheduled jobs. With an access token, also Edge Functions and sign-in settings.
+            Your Supabase project is only read, never changed.
+          </p>
+          <p className="small" style={{ color: 'var(--warn)' }}>
+            Only import a project you trust: its database code runs on this server.
+          </p>
+          <Field label="Database address" hint="Supabase → Connect → Session pooler. Put your database password in it.">
+            <input type="password" autoComplete="off" className="mono" value={dbUrl} onChange={edit(setDbUrl)} placeholder="postgresql://postgres.abcd:password@…pooler.supabase.com:5432/postgres" />
+          </Field>
+          <Field label="Project URL (for files)" hint="Supabase → Project Settings → Data API">
+            <input className="mono" value={projectUrl} onChange={edit(setProjectUrl)} placeholder="https://abcd.supabase.co" />
+          </Field>
+          <Field label="Service key (for files)" hint="Supabase → Project Settings → API keys: the secret / service_role key. Not saved.">
+            <input type="password" autoComplete="off" className="mono" value={serviceKey} onChange={edit(setServiceKey)} />
+          </Field>
+          <Field label="Access token (for Edge Functions and sign-in settings)" hint="Supabase → Account → Access Tokens: make one that can only read. Not saved. Needs the project URL above.">
+            <input type="password" autoComplete="off" className="mono" value={accessToken} onChange={edit(setAccessToken)} placeholder="sbp_…" />
+          </Field>
+          {found && (
+            <>
+              <p>
+                <b>Found:</b> {plural(found.tables, 'table')}{found.rows > 0 && ` (about ${plural(found.rows, 'row')})`}, {plural(found.users, 'user')},{' '}
+                {plural(found.files, 'file')} in {plural(found.buckets, 'bucket')} ({prettySize(found.fileBytes)}),{' '}
+                {accessToken && `${plural(found.functions, 'Edge Function')}, `}{plural(found.webhooks, 'webhook')}, {plural(found.jobs, 'scheduled job')}
+              </p>
+              {found.warnings.map((w) => (
+                <p className="small" style={{ color: 'var(--warn)' }} key={w}>
+                  {w}
+                </p>
+              ))}
+              <Field label="New project name">
+                <input dir="auto" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="My shop" />
+              </Field>
+              <Field label="Address name" hint={`its API: …/p/${shownRef || '…'}`}>
+                <input
+                  className="mono"
+                  value={shownRef}
+                  maxLength={30}
+                  onChange={(e) => {
+                    setRefTouched(true);
+                    setRef(e.target.value.toLowerCase());
+                  }}
+                />
+              </Field>
+            </>
+          )}
+        </>
+      )}
+      {running && (
+        <div role="status">
+          {(!job || job.state === 'running') && (
+            <p>
+              <b>Importing…</b> {job?.step}
+              <br />
+              <span className="muted small">You can close this window: the import goes on. Its report stays in All projects → Import report.</span>
+            </p>
+          )}
+          {job && <ImportReport job={job} />}
+        </div>
+      )}
+      <ErrorBox error={error} />
+    </Modal>
+  );
+}
+
 export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [ref, setRef] = useState('');
@@ -640,6 +871,8 @@ export function ProjectsPanel() {
   const [projects] = useProjects(true);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [supabase, setSupabase] = useState(false);
+  const [report, setReport] = useState<string | null>(null);
   const actions = useProjectActions();
   const { busy, error, schedule, restore, removeProject } = actions;
   return (
@@ -653,6 +886,9 @@ export function ProjectsPanel() {
           <div className="row-actions">
             <button className="btn small" onClick={() => setImporting(true)}>
               Import project…
+            </button>
+            <button className="btn small" onClick={() => setSupabase(true)}>
+              Import from Supabase…
             </button>
             <button className="btn primary small" onClick={() => setCreating(true)}>
               <IconPlus size={14} /> New project
@@ -672,6 +908,13 @@ export function ProjectsPanel() {
                 {allArchived && <span className="muted small"> · archived</span>}
               </h3>
               <div className="row-actions">
+                {p.environments
+                  .filter((e) => e.has_import_report)
+                  .map((e) => (
+                    <button key={e.ref} className="btn small" onClick={() => setReport(e.ref)}>
+                      Import report
+                    </button>
+                  ))}
                 {allArchived && !isFirst ? (
                   <>
                     <DeleteSchedule
@@ -701,6 +944,8 @@ export function ProjectsPanel() {
       })}
       {creating && <NewProjectModal onClose={() => setCreating(false)} />}
       {importing && <ImportModal onClose={() => setImporting(false)} />}
+      {supabase && <SupabaseImportModal onClose={() => setSupabase(false)} />}
+      {report && <ImportReportModal envRef={report} onClose={() => setReport(null)} />}
     </>
   );
 }

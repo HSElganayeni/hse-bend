@@ -127,7 +127,7 @@ export async function backupEnv(env: EnvInfo, why: string): Promise<string> {
 
 // The app's own schemas: everything except the stack's.
 const STACK_SCHEMAS = ['auth', 'storage', 'realtime', 'extensions', 'messaging', 'graphql', 'graphql_public', 'vault', 'information_schema'];
-const policySql = (p: { schemaname: string; tablename: string; policyname: string; permissive: string; roles: string[]; cmd: string; qual: string | null; with_check: string | null }) =>
+export const policySql = (p: { schemaname: string; tablename: string; policyname: string; permissive: string; roles: string[]; cmd: string; qual: string | null; with_check: string | null }) =>
   `DROP POLICY IF EXISTS "${p.policyname.replace(/"/g, '""')}" ON "${p.schemaname}"."${p.tablename}";\n` +
   `CREATE POLICY "${p.policyname.replace(/"/g, '""')}" ON "${p.schemaname}"."${p.tablename}" AS ${p.permissive} FOR ${p.cmd} TO ${p.roles
     .map((r) => (r === 'public' ? 'public' : `"${r.replace(/"/g, '""')}"`))

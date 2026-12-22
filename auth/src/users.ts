@@ -81,7 +81,11 @@ export async function findUserById(id: string, db: Tx | typeof pool = pool): Pro
 export type Aal = 'aal1' | 'aal2';
 
 /** Creates a session + refresh token and returns a Supabase-compatible session object. */
-export async function createSession(c: Tx, user: UserRow, ctx: Ctx, method = 'password') {
+export async function createSession(c: Tx, account: UserRow, ctx: Ctx, method = 'password') {
+  // Apps read last_sign_in_at in the answer (FlutterFlow takes an empty one as "not signed in"),
+  // so it is set here, for every way in: sign-up and Google / Apple too.
+  const { rows: fresh } = await c.query<UserRow>('UPDATE auth.users SET last_sign_in_at = now() WHERE id = $1 RETURNING *', [account.id]);
+  const user = fresh[0] ?? account;
   const amr: Amr[] = [{ method, timestamp: Math.floor(Date.now() / 1000) }];
   const { rows } = await c.query<{ id: string }>(
     'INSERT INTO auth.sessions (user_id, user_agent, ip, aal, amr) VALUES ($1, $2, $3, $4, $5) RETURNING id',

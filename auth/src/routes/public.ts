@@ -441,7 +441,7 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
       const newHash = needsRehash ? await hashPassword(password) : null; // bcrypt → argon2id upgrade
       const session = await tx(async (c) => {
         const { rows } = await c.query<UserRow>(
-          `UPDATE auth.users SET last_sign_in_at = now(), encrypted_password = COALESCE($2, encrypted_password)
+          `UPDATE auth.users SET encrypted_password = COALESCE($2, encrypted_password)
            WHERE id = $1 RETURNING *`,
           [user.id, newHash],
         );

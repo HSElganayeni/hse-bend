@@ -1,7 +1,7 @@
 // Auth: sign-up/in, password-change rules, re-authentication, recovery, 2-step (email and
 // authenticator app), email change, refresh race,
 // email validation, and that secret tokens never reach the gateway log.
-import { claims, client, db, env, knownEmailCode, knownMfaCode, makeUser, ok, paced, section, sleep, testEmail, totpCode, userToken } from './lib.mjs';
+import { claims, client, dash, db, env, knownEmailCode, knownMfaCode, makeUser, ok, paced, section, sleep, testEmail, totpCode, userToken } from './lib.mjs';
 
 const raw = (path, token, init = {}) =>
   paced(env.url + path, {
@@ -18,6 +18,8 @@ export default async function () {
   section('Auth · sign-up, sign-in');
   const signup = await client().auth.signUp({ email: testEmail('signup'), password: 'Test-password-1' });
   ok(!signup.error && signup.data.user, `sign-up works (${signup.error?.message ?? 'ok'})`);
+  // FlutterFlow takes a user without it as "not signed in" and stops the sign-up there
+  ok(!signup.data.session || !!signup.data.user?.last_sign_in_at, 'a sign-up that signs in says when (last_sign_in_at)');
   const u = await makeUser('auth');
   const c = client();
   let r = await c.auth.signInWithPassword({ email: u.email, password: 'wrong-password-1' });
@@ -25,6 +27,15 @@ export default async function () {
   r = await c.auth.signInWithPassword({ email: u.email, password: u.password });
   ok(!!r.data.session, 'sign-in works');
   ok((await c.auth.getUser()).data.user?.email === u.email, 'getUser works');
+  // a new password from the dashboard: the old one and the open sessions stop working
+  const np = await makeUser('newpass');
+  const npc = client();
+  await npc.auth.signInWithPassword({ email: np.email, password: np.password });
+  r = await dash('PUT', `/api/users/${np.id}`, { password: 'Another-password-2' });
+  ok(r.status === 200 && !JSON.stringify(r.json).includes('password'), `dashboard sets a new password (${r.status})`);
+  ok(!!(await npc.auth.getUser()).error, 'they are signed out');
+  ok(!!(await client().auth.signInWithPassword({ email: np.email, password: np.password })).error, 'the old password stops working');
+  ok(!!(await client().auth.signInWithPassword({ email: np.email, password: 'Another-password-2' })).data.session, 'the new one works');
 
   section('Auth · changing the password');
   r = await c.auth.updateUser({ password: 'Test-password-2' });

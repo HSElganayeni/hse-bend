@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { Badge, Empty, ErrorBox, Field, Modal, Skeleton } from '../ui/kit';
 import { IconPlus, IconUsers } from '../ui/icons';
-import { confirm } from '../ui/feedback';
+import { confirm, toast } from '../ui/feedback';
 import { Emails, SignInMethods } from './AuthSettings';
 import { BackLink } from '../ui/back';
 
@@ -67,6 +67,7 @@ function UserList() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
+  const [newPassword, setNewPassword] = useState<{ id: string; email: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -171,6 +172,9 @@ function UserList() {
                     Reset 2-step
                   </button>
                 )}
+                <button className="btn ghost small" onClick={() => setNewPassword(u)}>
+                  New password
+                </button>
                 <button
                   className="btn ghost small"
                   onClick={() => act(() => api.put(`/api/users/${u.id}`, { ban_duration: banned(u) ? 'none' : '876000h' }))}
@@ -208,6 +212,7 @@ function UserList() {
           </p>
         </Empty>
       )}
+      {newPassword && <NewPassword user={newPassword} onClose={() => setNewPassword(null)} />}
       {adding && (
         <AddUser
           onClose={() => setAdding(false)}
@@ -218,6 +223,41 @@ function UserList() {
         />
       )}
     </>
+  );
+}
+
+function NewPassword({ user, onClose }: { user: { id: string; email: string }; onClose: () => void }) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.put(`/api/users/${user.id}`, { password });
+      toast(`New password saved for ${user.email}.`);
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={`New password for ${user.email}`} onClose={onClose}>
+      <ErrorBox error={error} />
+      <Field label="New password" hint="At least 8 characters. They are signed out everywhere and sign in with this one.">
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" autoFocus />
+      </Field>
+      <p className="muted small">The old password can&apos;t be shown: only a scrambled copy is stored.</p>
+      <div className="modal-actions">
+        <span className="spacer" />
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={busy || password.length < 8} onClick={save}>
+          Save password
+        </button>
+      </div>
+    </Modal>
   );
 }
 

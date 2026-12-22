@@ -33,7 +33,7 @@ export function preview(schedule: string, timezone: string, count = 5): { runs: 
   }
 }
 
-function checkUrl(raw: unknown): string {
+export function checkUrl(raw: unknown): string {
   const s = String(raw ?? '').trim();
   let u: URL;
   try {
@@ -51,7 +51,7 @@ function checkUrl(raw: unknown): string {
   return s;
 }
 
-function checkHeaders(raw: unknown): Record<string, string> {
+export function checkHeaders(raw: unknown): Record<string, string> {
   const h = obj(raw);
   const out: Record<string, string> = {};
   const entries = Object.entries(h);

@@ -71,6 +71,8 @@ export async function call(
     // the function of the same project environment (docs/TECHNICAL.md)
     url = `${config.gatewayUrl}${projects.current().path}/functions/v1/${encodeURIComponent(target.name)}`;
     const key = serviceKey();
+    // the service key wins over a typed Authorization / apikey, however it is written
+    for (const k of Object.keys(headers)) if (/^(authorization|apikey)$/i.test(k)) delete headers[k];
     headers.apikey = key;
     headers.authorization = `Bearer ${key}`;
   } else {

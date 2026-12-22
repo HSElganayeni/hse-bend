@@ -48,12 +48,12 @@ interface Secrets {
 
 // ---------------------------------------------------------------- keys of an environment
 const sha = (s: string) => createHash('sha256').update(s).digest();
-const keysOf = (env: EnvKeyInput) => {
+export const keysOf = (env: EnvKeyInput) => {
   const data = envDataSecret(config.jwtSecret, env);
   return { functions: sha(`hse-functions-secrets:${data}`), auth: sha(`hse-settings:${data}`) };
 };
 // functions + messaging: base64(iv | tag | data); auth: v1:iv:tag:data
-function sealBlob(key: Buffer, text: string): string {
+export function sealBlob(key: Buffer, text: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', key, iv);
   const ct = Buffer.concat([c.update(text, 'utf8'), c.final()]);
@@ -65,7 +65,7 @@ function openBlob(key: Buffer, blob: string): string {
   d.setAuthTag(raw.subarray(12, 28));
   return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
 }
-function sealAuth(key: Buffer, text: string): string {
+export function sealAuth(key: Buffer, text: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', key, iv);
   const data = Buffer.concat([c.update(text, 'utf8'), c.final()]);

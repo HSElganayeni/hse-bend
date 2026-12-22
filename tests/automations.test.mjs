@@ -13,7 +13,7 @@ Deno.serve(async (req) => {
   if (note === 'fail') return new Response('temporary problem', { status: 500 });
   if (note === 'reject') return new Response('bad request', { status: 400 });
   const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  await sb.from('hse_test_hook_log').insert({ kind: p.type ?? 'job', note, sig_ok: sigOk, event_id: req.headers.get('x-hse-event-id') });
+  await sb.from('hse_test_hook_log').insert({ kind: p.type ?? 'job', note, sig_ok: sigOk, event_id: req.headers.get('x-hse-event-id'), typed: req.headers.get('x-test-key') });
   return Response.json({ ok: true });
 });`;
 
@@ -21,7 +21,7 @@ export default async function () {
   const fn = `${PREFIX}-receiver-${uniq()}`;
   await db.query(`
     CREATE TABLE public.hse_test_job_log (id serial primary key, who text, at timestamptz default now());
-    CREATE TABLE public.hse_test_hook_log (id serial primary key, kind text, note text, sig_ok boolean, event_id text);
+    CREATE TABLE public.hse_test_hook_log (id serial primary key, kind text, note text, sig_ok boolean, event_id text, typed text);
     CREATE TABLE public.hse_test_orders (id serial primary key, note text);`);
   await dash('POST', '/api/functions', { name: fn });
   const dep = await dash('POST', `/api/functions/${fn}/deploy`, { source: RECEIVER });
@@ -154,6 +154,15 @@ export default async function () {
   const after = (await db.query('SELECT count(*)::int AS n FROM hse_scheduler.webhook_events WHERE webhook_id = $1', [hid])).rows[0].n;
   ok(after === before, 'disabled webhook sends nothing');
   ok((await dash('DELETE', `/api/webhooks/${hid}`)).status === 200, 'deleted');
+
+  // headers typed for a function: sent and kept on save; a typed Authorization never replaces the service key
+  const typed = await mkHook({ events: ['INSERT'], headers: { 'X-Test-Key': 'k1', Authorization: 'Bearer wrong', ApiKey: 'wrong' } });
+  const tw = (await dash('GET', `/api/webhooks/${typed.json?.id}`)).json?.webhook;
+  await dash('PUT', `/api/webhooks/${typed.json?.id}`, { ...tw, timeout_s: 9 });
+  await db.query("INSERT INTO public.hse_test_orders (note) VALUES ('typed')");
+  const typedRow = await waitFor(async () => (await db.query("SELECT typed FROM public.hse_test_hook_log WHERE note = 'typed'")).rows[0], 20_000);
+  ok(typedRow?.typed === 'k1', 'typed headers reach the function, with the service key');
+  await dash('DELETE', `/api/webhooks/${typed.json?.id}`);
   const trig = await db.query(`SELECT 1 FROM pg_trigger WHERE tgname = $1`, [`hse_wh_${hid.replace(/-/g, '')}`]);
   ok(trig.rowCount === 0, 'its database trigger is removed');
 }

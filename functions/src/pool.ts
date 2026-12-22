@@ -53,6 +53,9 @@ class Worker {
       SUPABASE_URL: `${config.gatewayUrl}${def.env.path}`,
       SUPABASE_PUBLIC_URL: `${config.publicUrl}${def.env.path}`,
       SUPABASE_ANON_KEY: def.env.anonKey,
+      // the same keys under Supabase's newer names
+      SUPABASE_PUBLISHABLE_KEY: def.env.anonKey,
+      SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: def.env.anonKey }),
       HSE_FUNCTION_NAME: def.name,
       HSE_FUNCTION_VERSION: String(def.version),
       HSE_ENTRY: def.entry,
@@ -60,7 +63,10 @@ class Worker {
       NODE_ENV: 'production',
       TZ: 'UTC',
     };
-    if (def.serviceKey) env.SUPABASE_SERVICE_ROLE_KEY = def.env.serviceKey;
+    if (def.serviceKey) {
+      env.SUPABASE_SERVICE_ROLE_KEY = def.env.serviceKey;
+      env.SUPABASE_SECRET_KEYS = JSON.stringify({ default: def.env.serviceKey });
+    }
 
     this.proc = fork(config.childScript, [], {
       execArgv: [

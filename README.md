@@ -25,6 +25,7 @@ outside company in the middle. Your data stays on your server.
 | **Messages** | Push notifications, email and WhatsApp |
 | **Automations** | Scheduled jobs and webhooks |
 | **Projects** | Several projects on one server, each with dev, staging and production |
+| **Move from Supabase** | Copies your tables, users (same passwords), files, webhooks, scheduled jobs, simple Edge Functions and sign-in settings into a new project |
 | **Safety** | Daily encrypted backups, off-site copies, undo to any minute of the last 7 days, alerts |
 | **AI help (optional)** | Let an AI tool look at (or, if you allow it, change) your project, with every action logged |
 
@@ -55,7 +56,7 @@ It checks everything, makes a backup, gets the new version, and restarts. Your d
 
 - **Dashboard (web):** comes with every install. Open it through a secure SSH tunnel, or give it its own
   address like `https://dashboard.example.com`: see [Open the dashboard](docs/INSTALL.md#5-open-the-dashboard).
-- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place. Coming soon.
+- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place. Intel and Apple-chip Macs, macOS 11 or newer. [Download for Mac](https://github.com/HSElganayeni/hse-bend/releases/tag/mac-v0.5.1)
 - **iPhone, iPad and Android:** coming soon.
 
 ## Learn more

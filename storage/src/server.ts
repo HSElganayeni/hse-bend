@@ -175,7 +175,7 @@ async function sendObject(req: FastifyRequest, reply: FastifyReply, bucket: stri
   const filename = name.split('/').pop() ?? 'file';
   const download = (req.query as Record<string, string | undefined>).download;
   reply
-    .header('Content-Type', String(meta.mimetype ?? 'application/octet-stream'))
+    .header('Content-Type', String(meta.mimetype ?? obj.contentType ?? 'application/octet-stream'))
     .header('Cache-Control', String(meta.cacheControl ?? 'max-age=3600'))
     .header('X-Content-Type-Options', 'nosniff')
     .header('Content-Security-Policy', "default-src 'none'; sandbox")
@@ -339,12 +339,12 @@ async function upload(req: FastifyRequest, upsert: boolean) {
       contentLength: data.length,
       httpStatusCode: 200,
     };
-    await c.query('UPDATE storage.objects SET metadata = $3 WHERE bucket_id = $1 AND name = $2', [
-      bucket,
-      name,
-      JSON.stringify(metadata),
-    ]);
-    return r.rows[0] as { id: string };
+    // The caller was allowed to add the file; its type and size are written by the server itself, as a
+    // bucket often has no rule for changing files (the update would then silently do nothing).
+    const { id } = r.rows[0] as { id: string };
+    await c.query("SELECT set_config('role', 'none', true)");
+    await c.query('UPDATE storage.objects SET metadata = $2 WHERE id = $1', [id, JSON.stringify(metadata)]);
+    return { id };
   });
   return { Id: row.id, Key: `${bucket}/${name}` };
 }

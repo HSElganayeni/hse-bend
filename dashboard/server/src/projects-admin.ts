@@ -23,6 +23,7 @@ import { checkPassword, EXPORT_DIR, EXPORT_FILE_RE, exportEnvironment, openUploa
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { migrate } from './migrate.js';
+import { clean, importInto, inspect, parseSource, type Result, type SourceInput } from './supabase-import.js';
 import type { Env } from './projects.js';
 
 const KINDS = ['production', 'staging', 'dev'] as const;
@@ -299,7 +300,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .query<{ id: string; ref: string; name: string; created_at: string; environments: EnvRow[] }>(
         `SELECT p.id, p.ref, p.name, p.created_at,
                 coalesce(json_agg(json_build_object('id', e.id, 'kind', e.kind, 'ref', e.ref, 'db_name', e.db_name, 'is_default', e.is_default,
-                                                    'status', e.status, 'status_detail', e.status_detail, 'archived_at', e.archived_at, 'delete_at', e.delete_at, 'keys_reset_at', e.keys_reset_at)
+                                                    'status', e.status, 'status_detail', e.status_detail, 'archived_at', e.archived_at, 'delete_at', e.delete_at, 'keys_reset_at', e.keys_reset_at, 'has_import_report', e.import_report IS NOT NULL)
                          ORDER BY array_position(ARRAY['production','staging','dev'], e.kind)) FILTER (WHERE e.id IS NOT NULL), '[]') AS environments
            FROM hse_platform.projects p LEFT JOIN hse_platform.environments e ON e.project_id = p.id
           GROUP BY p.id ORDER BY p.created_at, p.ref`,
@@ -571,6 +572,109 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     } finally {
       await rm(u.dir, { recursive: true, force: true });
     }
+  });
+
+  // A new project copied from a Supabase project (supabase-import.ts). It runs in the background;
+  // the page asks for its progress. Lost on a restart: delete that project and import again.
+  // When it is over, its report is kept with the environment (import_report).
+  interface Job { state: 'running' | 'done' | 'failed'; step: string; warnings: string[]; error?: string; result?: Result; at?: string }
+  const jobs = new Map<string, Job>();
+  const available = async () => new Set((await controlPool.query<{ name: string }>('SELECT name FROM pg_available_extensions')).rows.map((r) => r.name));
+
+  app.post('/api/projects/supabase/check', async (req) => {
+    const src = parseSource((req.body ?? {}) as SourceInput);
+    try {
+      return await inspect(src, await available());
+    } catch (e) {
+      throw e instanceof ApiError ? e : bad(clean(e, src));
+    }
+  });
+
+  app.get('/api/projects/supabase/import/:ref', async (req) => {
+    const ref = (req.params as { ref: string }).ref;
+    const job = jobs.get(ref);
+    if (job?.state === 'running') return job;
+    const { rows } = await controlPool.query<{ r: Job | null }>('SELECT import_report AS r FROM hse_platform.environments WHERE ref = $1', [ref]);
+    if (rows[0]?.r) return rows[0].r;
+    if (!job) throw notFound('No import is running for this project (the dashboard may have restarted)');
+    return job;
+  });
+
+  app.post('/api/projects/supabase/import', async (req) => {
+    const b = (req.body ?? {}) as SourceInput & { name?: string; ref?: string };
+    const src = parseSource(b);
+    const name = cleanName(b.name);
+    if (!name) throw bad('Give the project a name');
+    const ref = typeof b.ref === 'string' && b.ref ? b.ref : slug(name);
+    if (!ref || !REF_RE.test(ref) || ref.length > 30) throw bad('Address name: lowercase letters, digits and dashes (max 30), e.g. "my-shop"');
+    const taken = async () =>
+      (await controlPool.query('SELECT 1 FROM hse_platform.projects WHERE ref = $1 UNION ALL SELECT 1 FROM hse_platform.environments WHERE ref = $1 OR db_name = $2', [ref, dbNameOf(ref)])).rowCount;
+    // one at a time: the place is taken before anything is awaited
+    if ([...jobs.values()].some((j) => j.state === 'running')) throw bad('Another import is running: wait for it to finish');
+    const job: Job = { state: 'running', step: 'creating the project', warnings: [] };
+    const before = jobs.get(ref);
+    jobs.set(ref, job);
+    try {
+      if (await taken()) throw bad(`The address "${ref}" is already used`);
+      await inspect(src, await available()); // a wrong address or key stops here, before anything is created
+    } catch (e) {
+      if (before) jobs.set(ref, before);
+      else jobs.delete(ref);
+      throw e instanceof ApiError ? e : bad(clean(e, src));
+    }
+    await logActivity(req, 'project_import_started', `${ref} from Supabase (${src.host})`);
+
+    // Only creating the project and finishing it wait for other creations: the copy itself can take
+    // hours (files) and works on the new database alone.
+    void (async () => {
+      const row = await serial(async () => {
+        if (await taken()) throw new Error(`The address "${ref}" is already used`);
+        const { rows } = await controlPool.query<{ id: string }>('INSERT INTO hse_platform.projects (ref, name) VALUES ($1, $2) RETURNING id', [ref, name]);
+        return addEnvironment(rows[0]!.id, ref, 'production');
+      });
+      const keep = (state: Job['state'], error?: string) =>
+        controlPool
+          .query('UPDATE hse_platform.environments SET import_report = $2 WHERE id = $1', [
+            row.id,
+            JSON.stringify({ state, step: '', warnings: job.warnings, result: job.result, error, at: new Date().toISOString() }),
+          ])
+          .catch((e: Error) => app.log.warn(`import report of ${ref} not saved: ${e.message}`));
+      const set = (status: string, detail: string | null) =>
+        controlPool.query('UPDATE hse_platform.environments SET status = $2, status_detail = $3 WHERE id = $1', [row.id, status, detail]);
+      let saved = 0;
+      const step = (s: string) => {
+        job.step = s;
+        if (Date.now() - saved < 1000 && s.startsWith('copying files')) return; // the list shows it; no write per file
+        saved = Date.now();
+        void set('creating', `importing: ${s}`).catch(() => {});
+      };
+      const warn = (s: string) => {
+        if (job.warnings.length < 200) job.warnings.push(clean(s, src));
+      };
+      try {
+        step('reading the source');
+        const target = { id: row.id, ref, isDefault: false, createdAt: row.created_at, keyVersion: 0 };
+        job.result = await importInto(src, row.db_name, target, step, warn);
+        step('finishing');
+        await serial(() => provision(row)); // picks up what was imported and marks it ready
+        await keep('done');
+      } catch (e) {
+        await set('failed', `Import failed: ${clean(e, src)}`.slice(0, 1900));
+        await keep('failed', clean(e, src));
+        await projects.refresh();
+        throw e;
+      }
+    })().then(
+      () => {
+        job.state = 'done';
+      },
+      (e) => {
+        job.state = 'failed';
+        job.error = clean(e, src);
+        app.log.warn(`Supabase import of ${ref} failed: ${job.error}`);
+      },
+    );
+    return { ok: true, ref };
   });
 
   // New keys for one environment (docs/TECHNICAL.md, "Keys"): its key version goes up, so its

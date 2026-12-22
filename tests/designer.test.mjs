@@ -1,6 +1,6 @@
 // Table editor (dashboard): create with description / links / realtime, edit in one transaction,
 // search and sort rows, and the status bar.
-import { dash, db, ok, section, uniq } from './lib.mjs';
+import { dash, db, makeUser, ok, section, uniq } from './lib.mjs';
 
 export default async function () {
   const id = uniq().replace(/[^a-z0-9]/g, '');
@@ -38,6 +38,20 @@ export default async function () {
 
   section('Table editor · search and sort');
   await db.query(`INSERT INTO public.${parent} (name, code) VALUES ('Alpha', 'A1'), ('Beta 100%', 'B2'), ('سارة', 'C3')`);
+
+  section('Table editor · choosing a linked row');
+  const person = await makeUser('link');
+  r = await dash('GET', `/api/tables/${child}/links/user_id?q=${encodeURIComponent(person.email)}`);
+  ok(r.json.table === 'auth.users' && r.json.rows.length === 1 && r.json.rows[0].value === person.id && r.json.rows[0].label === person.email, 'users are found by email');
+  ok(!JSON.stringify(r.json).includes('password'), 'only the id and email are sent');
+  r = await dash('GET', `/api/tables/${child}/links/user_id?q=${person.id}`);
+  ok(r.json.rows[0]?.label === person.email, 'users are found by id');
+  r = await dash('GET', `/api/tables/${child}/links/customer_id`);
+  ok(r.json.rows.some((x) => x.label === 'سارة') && r.json.more === false, 'rows of a linked table are listed by name');
+  r = await dash('GET', `/api/tables/${child}/links/customer_id?q=${encodeURIComponent('%')}`);
+  ok(r.json.rows.length === 1 && r.json.rows[0].label === 'Beta 100%', '"%" is searched as text');
+  r = await dash('GET', `/api/tables/${child}/links/total`);
+  ok(r.status === 404, 'a column without a link has nothing to choose');
   r = await dash('GET', `/api/tables/${parent}/rows?q=beta`);
   ok(r.json.total === 1 && r.json.rows[0].name === 'Beta 100%', 'search finds rows (any column, any case)');
   r = await dash('GET', `/api/tables/${parent}/rows?q=${encodeURIComponent('%')}`);

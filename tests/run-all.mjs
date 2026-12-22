@@ -1,7 +1,7 @@
 // Runs every suite (or the ones named: node run-all.mjs auth storage), then removes test data.
 import { cleanup, db, ok, summary } from './lib.mjs';
 
-const ALL = ['projects', 'multiproject', 'promote', 'archive', 'auth', 'signing', 'captcha', 'data', 'storage', 'functions', 'automations', 'realtime', 'messaging', 'rules', 'account', 'admins', 'ai', 'alerts', 'designer', 'grid', 'enums', 'dbcode', 'keys', 'transfer', 'schemas'];
+const ALL = ['projects', 'multiproject', 'promote', 'archive', 'auth', 'signing', 'captcha', 'data', 'storage', 'functions', 'automations', 'realtime', 'messaging', 'rules', 'account', 'admins', 'ai', 'alerts', 'designer', 'grid', 'enums', 'dbcode', 'keys', 'transfer', 'schemas', 'supabase'];
 const wanted = process.argv.slice(2).filter((a) => ALL.includes(a));
 const suites = wanted.length ? wanted : ALL;
 

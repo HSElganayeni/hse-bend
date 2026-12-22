@@ -332,6 +332,33 @@ export async function tableRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  // Rows a linked column can point at (for the picker): the value, and something to recognise it by.
+  app.get('/api/tables/:name/links/:column', async (req) => {
+    const name = tableName(req.params);
+    await assertTable(name);
+    const column = (req.params as { column: string }).column;
+    const link = (await foreignKeys(name)).find((f) => f.column === column);
+    if (!link) throw notFound('This column has no link');
+    const users = link.table === 'auth.users';
+    if (!users && link.table.includes('.')) throw bad('Rows of this table can\'t be listed here');
+    let label: string | null = users ? 'email' : null;
+    if (!users) {
+      const texts = (await columnsOf(link.table)).filter((c) => /^(text|character varying)/.test(c.type) && c.name !== link.refColumn).map((c) => c.name);
+      label = ['name', 'title', 'full_name', 'email', 'label'].find((n) => texts.includes(n)) ?? texts[0] ?? null;
+    }
+    const q = String((req.query as { q?: string }).q ?? '').trim().slice(0, 200);
+    const value = `t.${ident(link.refColumn)}::text`;
+    const text = label ? `t.${ident(label)}::text` : 'NULL::text';
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const { rows } = await pool.query<{ value: string; label: string | null }>(
+      `SELECT ${value} AS value, left(${text}, 200) AS label FROM ${users ? 'auth.users' : `public.${ident(link.table)}`} t
+        WHERE t.${ident(link.refColumn)} IS NOT NULL ${q ? `AND (${value} ILIKE $1 OR ${text} ILIKE $1)` : ''}
+        ORDER BY ${users ? 't.created_at DESC' : `t.${ident(link.refColumn)}`} LIMIT 51`,
+      q ? [like] : [],
+    );
+    return { table: link.table, rows: rows.slice(0, 50), more: rows.length > 50 };
+  });
+
   // ---------------------------------------------------------------- edit (one transaction)
   // ops, applied in order: comment · add_column · drop_column · rename_column · set_required ·
   // set_type · set_default · set_unique · add_fk · drop_fk · rename_table (send it last).

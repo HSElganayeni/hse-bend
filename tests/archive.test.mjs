@@ -44,7 +44,8 @@ export default async function () {
   ok((await envOf(DEV))?.status === 'archived', 'listed as archived');
   const off = await waitFor(async () => ((await fetch(`${api}/rest/v1/`, { headers: H })).status === 404 ? true : null), 25_000);
   ok(off, 'its API is off');
-  ok((await fetch(`${api}/functions/v1/hi`)).status === 404, 'its functions are off');
+  // the functions service notices within a second
+  ok(await waitFor(async () => (await fetch(`${api}/functions/v1/hi`)).status === 404, 5000), 'its functions are off');
   ok(await dbExists(dev.db_name), 'its database is kept');
   ok((await dash('GET', '/api/tables', undefined, as(DEV))).status === 404, 'the dashboard can\'t open it');
   ok((await dash('POST', `/api/environments/${DEV}/retry`)).status === 400, 'retry doesn\'t bring it back');

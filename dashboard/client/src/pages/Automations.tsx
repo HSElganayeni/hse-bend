@@ -426,11 +426,9 @@ function JobEditor({ job, meta, onSaved }: { job?: Job; meta: { functions: strin
               </Field>
               <div />
             </div>
-            {f.action === 'url' && (
-              <Field label="Headers">
-                <HeadersEditor value={f.headers} onChange={(headers) => up({ headers })} />
-              </Field>
-            )}
+            <Field label="Headers (optional)">
+              <HeadersEditor value={f.headers} onChange={(headers) => up({ headers })} />
+            </Field>
             {f.method !== 'GET' && f.method !== 'DELETE' && (
               <Field label="Body (optional)">
                 <textarea className="code-input small-code" spellCheck={false} value={f.body} onChange={(e) => up({ body: e.target.value })} placeholder='{ "report": "daily" }' />
@@ -639,15 +637,13 @@ function HookEditor({ hook, meta, onSaved }: { hook?: Hook; meta: { tables: stri
             </select>
           </Field>
         ) : (
-          <>
-            <Field label="URL" hint="Public addresses only (internal ones are blocked).">
-              <input value={f.url} onChange={(e) => up({ url: e.target.value })} placeholder="https://hooks.example.com/orders" />
-            </Field>
-            <Field label="Headers (optional)">
-              <HeadersEditor value={f.headers} onChange={(headers) => up({ headers })} />
-            </Field>
-          </>
+          <Field label="URL" hint="Public addresses only (internal ones are blocked).">
+            <input value={f.url} onChange={(e) => up({ url: e.target.value })} placeholder="https://hooks.example.com/orders" />
+          </Field>
         )}
+        <Field label="Headers (optional)" hint={f.target === 'function' ? 'Sent with every delivery. The service key is added for you.' : 'Sent with every delivery.'}>
+          <HeadersEditor value={f.headers} onChange={(headers) => up({ headers })} />
+        </Field>
         <div className="form-grid">
           <Field label="Time limit (seconds)" hint="1–30. Failed deliveries are retried 6 times over ~1.5 h.">
             <input type="number" min={1} max={30} value={f.timeout_s} onChange={(e) => up({ timeout_s: Number(e.target.value) })} />

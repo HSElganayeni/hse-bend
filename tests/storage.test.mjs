@@ -1,5 +1,5 @@
 // Storage: upload/download/signed links, folder listing, upload slots, access rules.
-import { admin, client, env, ok, PREFIX, section, sleep, uniq } from './lib.mjs';
+import { admin, client, db, env, ok, PREFIX, section, sleep, uniq } from './lib.mjs';
 
 export default async function () {
   section('Storage · files');
@@ -37,6 +37,27 @@ export default async function () {
   ok(Array.isArray(r.data) ? r.data.length === 0 : !!r.error, 'signed out: private bucket looks empty');
   r = await client().storage.from(bucket).download('a/one.txt');
   ok(!!r.error, 'signed out: download refused');
+
+  // a bucket whose rules only allow adding and reading (no rule for changing files)
+  const drop = `${PREFIX}-drop-${uniq()}`;
+  await a.storage.createBucket(drop, { public: true });
+  await db.query(`CREATE POLICY "${drop} add" ON storage.objects FOR INSERT TO anon WITH CHECK (bucket_id = '${drop}')`);
+  await db.query(`CREATE POLICY "${drop} read" ON storage.objects FOR SELECT TO anon USING (bucket_id = '${drop}')`);
+  try {
+    r = await client().storage.from(drop).upload('p.png', new Blob(['png'], { type: 'image/png' }));
+    ok(!r.error, `add-only rules: upload works (${r.error?.message ?? 'ok'})`);
+    const pic = await fetch(`${env.url}/storage/v1/object/public/${drop}/p.png`);
+    ok(pic.headers.get('content-type') === 'image/png', `the file keeps its type (${pic.headers.get('content-type')})`);
+    const { rows } = await db.query('SELECT metadata FROM storage.objects WHERE bucket_id = $1', [drop]);
+    ok(rows[0]?.metadata?.mimetype === 'image/png' && rows[0].metadata.size === 3, 'its type and size are saved');
+    r = await client().storage.from(drop).upload('p.png', new Blob(['other']), { contentType: 'text/html', upsert: true });
+    ok(!!r.error, 'replacing a file is still refused without a rule for it');
+    r = await client().storage.from(bucket).upload('x.png', new Blob(['png']), { contentType: 'image/png' });
+    ok(!!r.error, 'adding to another bucket is still refused');
+  } finally {
+    await db.query(`DROP POLICY "${drop} add" ON storage.objects`);
+    await db.query(`DROP POLICY "${drop} read" ON storage.objects`);
+  }
 
   section('Storage · upload slots');
   const big = new Uint8Array(8 * 1024 * 1024);
