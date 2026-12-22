@@ -213,15 +213,15 @@ async function envRow(ref: string): Promise<EnvRow | null> {
   return rows[0] ?? null;
 }
 
-async function addEnvironment(projectId: string, projectRef: string, kind: Kind): Promise<EnvRow> {
+async function addEnvironment(projectId: string, projectRef: string, kind: Kind, importReport?: object): Promise<EnvRow> {
   const ref = envRef(projectRef, kind);
   if (!REF_RE.test(ref)) throw bad('That name is too long for an address');
   const taken = await controlPool.query('SELECT 1 FROM hse_platform.environments WHERE ref = $1 OR db_name = $2', [ref, dbNameOf(ref)]);
   if (taken.rowCount) throw bad(`The address "${ref}" is already used`);
   const { rows } = await controlPool.query<{ id: string }>(
-    `INSERT INTO hse_platform.environments (project_id, kind, ref, db_name, status, status_detail)
-     VALUES ($1, $2, $3, $4, 'creating', 'waiting') RETURNING id`,
-    [projectId, kind, ref, dbNameOf(ref)],
+    `INSERT INTO hse_platform.environments (project_id, kind, ref, db_name, status, status_detail, import_report)
+     VALUES ($1, $2, $3, $4, 'creating', 'waiting', $5) RETURNING id`,
+    [projectId, kind, ref, dbNameOf(ref), importReport ? JSON.stringify(importReport) : null],
   );
   const row = await envRow(ref);
   if (!row || row.id !== rows[0]!.id) throw new Error('environment not saved');
@@ -237,6 +237,23 @@ const serial = <T>(fn: () => Promise<T>): Promise<T> => {
   return run;
 };
 
+/** On start: nothing is being set up yet, so what still says so was cut off by a restart. As "failed" it can be retried or deleted. */
+export async function failInterrupted(): Promise<void> {
+  await controlPool.query(
+    `UPDATE hse_platform.environments SET status = 'failed',
+       status_detail = CASE WHEN import_report->>'state' = 'running' THEN 'Import cut off: the dashboard restarted' ELSE 'Cut off: the dashboard restarted' END,
+       import_report = CASE WHEN import_report->>'state' = 'running'
+         THEN import_report || jsonb_build_object('state', 'failed', 'error', 'The dashboard restarted during the import', 'at', now()) ELSE import_report END
+     WHERE status = 'creating' OR (status = 'ready' AND import_report->>'state' = 'running')`,
+  );
+  await projects.refresh();
+}
+
+/** A copy from Supabase that didn't finish has data missing: setting it up again would only hide that. */
+async function refuseHalfImported(list: EnvRow[]): Promise<void> {
+  const { rowCount } = await controlPool.query(`SELECT 1 FROM hse_platform.environments WHERE id = ANY($1) AND import_report->>'state' <> 'done'`, [list.map((e) => e.id)]);
+  if (rowCount) throw bad('The import from Supabase did not finish, so data is missing: delete this project and import again');
+}
 
 /** Deletes environments (already checked): a last backup, then the database, functions; files via storage. */
 async function deleteEnvironments(list: EnvRow[], by: string | null): Promise<{ ref: string; backup: string | null }[]> {
@@ -300,7 +317,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       .query<{ id: string; ref: string; name: string; created_at: string; environments: EnvRow[] }>(
         `SELECT p.id, p.ref, p.name, p.created_at,
                 coalesce(json_agg(json_build_object('id', e.id, 'kind', e.kind, 'ref', e.ref, 'db_name', e.db_name, 'is_default', e.is_default,
-                                                    'status', e.status, 'status_detail', e.status_detail, 'archived_at', e.archived_at, 'delete_at', e.delete_at, 'keys_reset_at', e.keys_reset_at, 'has_import_report', e.import_report IS NOT NULL)
+                                                    'status', e.status, 'status_detail', e.status_detail, 'archived_at', e.archived_at, 'delete_at', e.delete_at, 'keys_reset_at', e.keys_reset_at, 'has_import_report', coalesce(e.import_report->>'state' <> 'running', false),
+                                                    'half_imported', coalesce(e.import_report->>'state' <> 'done', false))
                          ORDER BY array_position(ARRAY['production','staging','dev'], e.kind)) FILTER (WHERE e.id IS NOT NULL), '[]') AS environments
            FROM hse_platform.projects p LEFT JOIN hse_platform.environments e ON e.project_id = p.id
           GROUP BY p.id ORDER BY p.created_at, p.ref`,
@@ -467,6 +485,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       return serial(async () => {
         const list = (await pick(ref, whole)).filter((e) => e.status === 'archived');
         if (!list.length) throw bad('Nothing archived here');
+        await refuseHalfImported(list);
         for (const e of list) {
           await controlPool.query(`UPDATE hse_platform.environments SET status = 'creating', archived_at = NULL, delete_at = NULL WHERE id = $1`, [e.id]);
           await provision({ ...e, status: 'creating' });
@@ -575,7 +594,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // A new project copied from a Supabase project (supabase-import.ts). It runs in the background;
-  // the page asks for its progress. Lost on a restart: delete that project and import again.
+  // the page asks for its progress. Cut off by a restart: failInterrupted marks it as failed.
   // When it is over, its report is kept with the environment (import_report).
   interface Job { state: 'running' | 'done' | 'failed'; step: string; warnings: string[]; error?: string; result?: Result; at?: string }
   const jobs = new Map<string, Job>();
@@ -595,7 +614,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const job = jobs.get(ref);
     if (job?.state === 'running') return job;
     const { rows } = await controlPool.query<{ r: Job | null }>('SELECT import_report AS r FROM hse_platform.environments WHERE ref = $1', [ref]);
-    if (rows[0]?.r) return rows[0].r;
+    if (rows[0]?.r && rows[0].r.state !== 'running') return rows[0].r;
     if (!job) throw notFound('No import is running for this project (the dashboard may have restarted)');
     return job;
   });
@@ -626,27 +645,32 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
 
     // Only creating the project and finishing it wait for other creations: the copy itself can take
     // hours (files) and works on the new database alone.
+    let projectId = '';
+    let copied = false;
+    const report = (state: Job['state'], error?: string) => ({ state, step: '', warnings: job.warnings, result: job.result, error, at: new Date().toISOString() });
+    const keep = (state: Job['state'], error?: string) =>
+      controlPool
+        .query(`UPDATE hse_platform.environments SET import_report = $2 WHERE project_id = $1 AND kind = 'production'`, [projectId, JSON.stringify(report(state, error))])
+        .catch((e: Error) => app.log.warn(`import report of ${ref} not saved: ${e.message}`));
     void (async () => {
       const row = await serial(async () => {
         if (await taken()) throw new Error(`The address "${ref}" is already used`);
         const { rows } = await controlPool.query<{ id: string }>('INSERT INTO hse_platform.projects (ref, name) VALUES ($1, $2) RETURNING id', [ref, name]);
-        return addEnvironment(rows[0]!.id, ref, 'production');
+        projectId = rows[0]!.id;
+        return addEnvironment(projectId, ref, 'production', report('running'));
       });
-      const keep = (state: Job['state'], error?: string) =>
-        controlPool
-          .query('UPDATE hse_platform.environments SET import_report = $2 WHERE id = $1', [
-            row.id,
-            JSON.stringify({ state, step: '', warnings: job.warnings, result: job.result, error, at: new Date().toISOString() }),
-          ])
-          .catch((e: Error) => app.log.warn(`import report of ${ref} not saved: ${e.message}`));
-      const set = (status: string, detail: string | null) =>
-        controlPool.query('UPDATE hse_platform.environments SET status = $2, status_detail = $3 WHERE id = $1', [row.id, status, detail]);
+      // one after another, so a late progress note never replaces the final status
+      let saving: Promise<unknown> = Promise.resolve();
+      const set = (status: string, detail: string) =>
+        (saving = saving
+          .then(() => controlPool.query('UPDATE hse_platform.environments SET status = $2, status_detail = $3 WHERE id = $1', [row.id, status, detail]))
+          .catch((e: Error) => app.log.warn(`status of ${ref} not saved: ${e.message}`)));
       let saved = 0;
       const step = (s: string) => {
         job.step = s;
         if (Date.now() - saved < 1000 && s.startsWith('copying files')) return; // the list shows it; no write per file
         saved = Date.now();
-        void set('creating', `importing: ${s}`).catch(() => {});
+        void set('creating', `importing: ${s}`);
       };
       const warn = (s: string) => {
         if (job.warnings.length < 200) job.warnings.push(clean(s, src));
@@ -655,22 +679,24 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         step('reading the source');
         const target = { id: row.id, ref, isDefault: false, createdAt: row.created_at, keyVersion: 0 };
         job.result = await importInto(src, row.db_name, target, step, warn);
-        step('finishing');
-        await serial(() => provision(row)); // picks up what was imported and marks it ready
-        await keep('done');
       } catch (e) {
         await set('failed', `Import failed: ${clean(e, src)}`.slice(0, 1900));
-        await keep('failed', clean(e, src));
         await projects.refresh();
         throw e;
       }
+      copied = true;
+      await keep('done');
+      step('finishing');
+      await saving;
+      await serial(() => provision(row)); // picks up what was imported and marks it ready (or failed: Retry finishes it)
     })().then(
       () => {
         job.state = 'done';
       },
-      (e) => {
-        job.state = 'failed';
+      async (e) => {
         job.error = clean(e, src);
+        if (projectId && !copied) await keep('failed', job.error);
+        job.state = 'failed';
         app.log.warn(`Supabase import of ${ref} failed: ${job.error}`);
       },
     );
@@ -712,6 +738,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       if (!row || row.is_default) throw notFound('Environment not found');
       if (row.status === 'ready') return { ok: true, ref };
       if (row.status === 'archived') throw bad('It is archived: restore it instead');
+      await refuseHalfImported([row]);
       await controlPool.query(`UPDATE hse_platform.environments SET status = 'creating' WHERE id = $1`, [row.id]);
       await provision({ ...row, status: 'creating' });
       await logActivity(req, 'environment_retried', ref);

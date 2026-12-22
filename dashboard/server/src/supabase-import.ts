@@ -3,6 +3,9 @@
 // Its database address and service key are kept in memory while the job runs: never saved or logged.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import pg from 'pg';
 import { policySql } from './changes.js';
@@ -10,6 +13,7 @@ import { config } from './config.js';
 import { envApiKey, type EnvKeyInput } from './envkeys.js';
 import { bad } from './errors.js';
 import { checkHeaders, checkUrl, preview } from './routes/automations.js';
+import { SUPABASE_CA } from './supabase-ca.js';
 import { copyFunctions, copySettings, inspectCloud, projectRefOf, SUPABASE_API, type Cloud } from './supabase-cloud.js';
 import { FN_NAME_RE } from './functions-store.js';
 import { keysOf, sealAuth } from './transfer.js';
@@ -37,7 +41,8 @@ interface Source {
   user: string;
   password: string;
   database: string;
-  ssl: boolean;
+  /** 'verified': a Supabase address, its certificate is checked; true: encrypted only */
+  ssl: 'verified' | boolean;
   files: { base: string; key: string } | null;
   cloud: Cloud | null;
 }
@@ -93,7 +98,7 @@ export function parseSource(input: SourceInput): Source {
     user: decode(user!),
     password: decode(password!),
     database: database!,
-    ssl: !new URLSearchParams(query).getAll('sslmode').includes('disable'),
+    ssl: /\.supabase\.(com|co|red)$/i.test(host!) ? 'verified' : !new URLSearchParams(query).getAll('sslmode').includes('disable'),
     files,
     cloud,
   };
@@ -113,7 +118,8 @@ async function connect(src: Source): Promise<pg.Client> {
     user: src.user,
     password: src.password,
     database: src.database,
-    ssl: src.ssl ? { rejectUnauthorized: false } : false, // same as libpq's sslmode=require
+    // like libpq's sslmode=verify-ca (as Supabase's own tool does) and =require
+    ssl: src.ssl === 'verified' ? { ca: SUPABASE_CA, checkServerIdentity: () => undefined } : src.ssl ? { rejectUnauthorized: false } : false,
     connectionTimeoutMillis: 20_000,
     application_name: 'hse-supabase-import',
   });
@@ -128,6 +134,18 @@ async function connect(src: Source): Promise<pg.Client> {
     throw bad(`Could not connect to the source database: ${msg}${/ENETUNREACH|ENOTFOUND|EAI_AGAIN/.test(msg) ? ' (use the "Session pooler" address from Supabase → Connect)' : ''}`);
   }
   return c;
+}
+
+/** The same after a long wait: a lost moment of network must not end an import that ran for hours. */
+async function reconnect(src: Source): Promise<pg.Client> {
+  for (let i = 1; ; i++) {
+    try {
+      return await connect(src);
+    } catch (e) {
+      if (i === 5) throw e;
+      await new Promise((r) => setTimeout(r, i * 3000));
+    }
+  }
 }
 
 async function appSchemas(c: pg.Client): Promise<string[]> {
@@ -219,7 +237,8 @@ export async function inspect(src: Source, targetExtensions: Set<string>): Promi
       }
     }
     const jobs = (await exists(c, 'cron.job')) ? (await c.query('SELECT count(*)::int AS n FROM cron.job')).rows[0].n : 0;
-    const webhooks = (await webhookTriggers(c)).length;
+    const webhooks = (await webhookTriggers(c)).filter((t) => !t.problem).length;
+    if (src.ssl === true) warnings.push("This is not a Supabase address, so who answers there can't be checked: import only over a network you trust.");
     if (!src.cloud) warnings.push('Edge Functions and sign-in settings will NOT be copied: add an access token to copy them.');
 
     const ext = await c.query<{ extname: string }>('SELECT extname FROM pg_catalog.pg_extension');
@@ -266,6 +285,8 @@ async function pipeSection(
   snapshot: string | null,
   roles: Set<string>,
 ): Promise<string[]> {
+  const ca = join(tmpdir(), 'hse-supabase-ca.pem');
+  if (src.ssl === 'verified') await writeFile(ca, SUPABASE_CA);
   const dump = spawn(
     'pg_dump',
     [
@@ -275,7 +296,7 @@ async function pipeSection(
       ...schemas.flatMap((s) => ['-n', ident(s)]),
     ],
     {
-      env: { PATH: process.env.PATH, PGPASSWORD: src.password, PGSSLMODE: src.ssl ? 'require' : 'disable', PGCONNECT_TIMEOUT: '20', PGAPPNAME: 'hse-supabase-import' },
+      env: { PATH: process.env.PATH, PGPASSWORD: src.password, PGSSLMODE: src.ssl === 'verified' ? 'verify-ca' : src.ssl ? 'require' : 'disable', PGSSLROOTCERT: src.ssl === 'verified' ? ca : '', PGCONNECT_TIMEOUT: '20', PGAPPNAME: 'hse-supabase-import' },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -405,9 +426,25 @@ async function copyUsers(from: pg.Client, to: pg.Client, key: Buffer, warn: (s: 
 }
 
 // ---------------------------------------------------------------- files
-async function copyFiles(src: Source, from: pg.Client, to: pg.Client, target: EnvKeyInput, warn: (s: string) => void, step: (s: string) => void) {
-  if (!(await exists(from, 'storage.objects'))) return { buckets: 0, files: 0 };
-  const buckets = (await from.query<{ j: Record<string, any> }>('SELECT pg_catalog.to_jsonb(b) AS j FROM storage.buckets b')).rows.map((r) => r.j);
+// The copy can take hours: the source is asked over short connections, none is held open meanwhile.
+async function copyFiles(src: Source, to: pg.Client, target: EnvKeyInput, warn: (s: string) => void, step: (s: string) => void) {
+  const ask = async <T>(fn: (from: pg.Client) => Promise<T>): Promise<T> => {
+    const from = await reconnect(src);
+    try {
+      return await fn(from);
+    } finally {
+      await from.end().catch(() => {});
+    }
+  };
+  const start = await ask(async (from) => {
+    if (!(await exists(from, 'storage.objects'))) return null;
+    return {
+      buckets: (await from.query<{ j: Record<string, any> }>('SELECT pg_catalog.to_jsonb(b) AS j FROM storage.buckets b')).rows.map((r) => r.j),
+      total: (await from.query('SELECT count(*)::int AS n FROM storage.objects')).rows[0].n as number,
+    };
+  });
+  if (!start) return { buckets: 0, files: 0 };
+  const { buckets, total } = start;
   for (const b of buckets) {
     await to.query(
       `INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
@@ -417,16 +454,17 @@ async function copyFiles(src: Source, from: pg.Client, to: pg.Client, target: En
   if (!src.files) return { buckets: buckets.length, files: 0 };
 
   const key = envApiKey(config.jwtSecret, target, 'service_role');
-  const total = (await from.query('SELECT count(*)::int AS n FROM storage.objects')).rows[0].n as number;
   let last = ['', ''];
   let seen = 0;
   let files = 0;
   let failed = 0;
   for (;;) {
-    const { rows } = await from.query<{ bucket_id: string; name: string; j: Record<string, any> }>(
-      `SELECT o.bucket_id, o.name, pg_catalog.to_jsonb(o) AS j FROM storage.objects o
-        WHERE (o.bucket_id, o.name) > ($1, $2) ORDER BY o.bucket_id, o.name LIMIT 500`,
-      last,
+    const { rows } = await ask((from) =>
+      from.query<{ bucket_id: string; name: string; j: Record<string, any> }>(
+        `SELECT o.bucket_id, o.name, pg_catalog.to_jsonb(o) AS j FROM storage.objects o
+          WHERE (o.bucket_id, o.name) > ($1, $2) ORDER BY o.bucket_id, o.name LIMIT 500`,
+        last,
+      ),
     );
     if (!rows.length) break;
     last = [rows[rows.length - 1]!.bucket_id, rows[rows.length - 1]!.name];
@@ -476,26 +514,26 @@ async function copyFiles(src: Source, from: pg.Client, to: pg.Client, target: En
 }
 
 // ---------------------------------------------------------------- webhooks and scheduled jobs
-interface HookTrigger { name: string; schema: string; table: string; events: string[]; args: string[] }
+interface HookTrigger { name: string; schema: string; table: string; events: string[]; args: string[]; on: boolean; problem: string | null }
 
 /** Supabase's "database webhooks": triggers that call supabase_functions.http_request(url, method, headers, params, timeout). */
 async function webhookTriggers(c: pg.Client): Promise<HookTrigger[]> {
-  const { rows } = await c.query<{ name: string; schema: string; rel: string; type: number; args: string }>(
-    `SELECT t.tgname AS name, n.nspname AS schema, c.relname AS rel, t.tgtype::int AS type, encode(t.tgargs, 'hex') AS args
+  const { rows } = await c.query<{ name: string; schema: string; rel: string; type: number; args: string; on: boolean }>(
+    `SELECT t.tgname AS name, n.nspname AS schema, c.relname AS rel, t.tgtype::int AS type, t.tgenabled <> 'D' AS on, encode(t.tgargs, 'hex') AS args
        FROM pg_catalog.pg_trigger t
        JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
        JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
       WHERE NOT t.tgisinternal AND pn.nspname = 'supabase_functions' AND p.proname = 'http_request'`,
   );
-  return rows
-    .filter((r) => r.type & 1 && !(r.type & 2) && !(r.type & 64)) // AFTER, per row
-    .map((r) => ({
-      name: r.name,
-      schema: r.schema,
-      table: r.rel,
-      events: [r.type & 4 ? 'INSERT' : '', r.type & 16 ? 'UPDATE' : '', r.type & 8 ? 'DELETE' : ''].filter(Boolean),
-      args: Buffer.from(r.args, 'hex').toString('utf8').split('\0').slice(0, 5),
-    }));
+  return rows.map((r) => ({
+    name: r.name,
+    schema: r.schema,
+    table: r.rel,
+    events: [r.type & 4 ? 'INSERT' : '', r.type & 16 ? 'UPDATE' : '', r.type & 8 ? 'DELETE' : ''].filter(Boolean),
+    args: Buffer.from(r.args, 'hex').toString('utf8').split('\0').slice(0, 5),
+    on: r.on,
+    problem: r.schema !== 'public' ? 'webhooks work only on tables in the public schema' : r.type & 1 && !(r.type & 2) && !(r.type & 64) ? null : 'webhooks here run after each changed row, this one runs before the change or once per statement',
+  }));
 }
 
 const FN_URL = /^https?:\/\/[^/]+\/functions\/v1\/([A-Za-z0-9_-]+)/;
@@ -511,14 +549,28 @@ const jsonObj = (v: string | undefined): Record<string, string> => {
 const cleanHeaders = (h: Record<string, string>) =>
   Object.fromEntries(Object.entries(h).filter(([k]) => !/^(authorization|apikey|content-type|host|content-length|connection|transfer-encoding|x-hse-.*)$/i.test(k)));
 const safeName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z0-9]+/, '').slice(0, 60) || 'imported';
+/** Names that fit here; two that come out the same (or have no Latin letters) get a number, and the report says so. */
+function namer(what: string, warn: (s: string) => void) {
+  const used = new Set<string>();
+  return (raw: string) => {
+    const base = safeName(raw);
+    let name = base;
+    for (let i = 2; used.has(name); i++) name = `${base.slice(0, 55)}_${i}`;
+    used.add(name);
+    if (name !== base || base === 'imported') warn(`${what} "${raw}" is named "${name}" here.`);
+    return name;
+  };
+}
 
 async function copyAutomations(from: pg.Client, to: pg.Client, functions: Set<string>, warn: (s: string) => void) {
   let webhooks = 0;
   let jobs = 0;
+  const hookName = namer('Webhook', warn);
+  const jobName = namer('Job', warn);
   for (const t of await webhookTriggers(from)) {
     const [url = '', method = 'POST', headers, , timeout] = t.args;
     try {
-      if (t.schema !== 'public') throw new Error('webhooks work only on tables in the public schema');
+      if (t.problem) throw new Error(t.problem);
       const fn = FN_URL.exec(url)?.[1]?.toLowerCase();
       const target = fn && FN_NAME_RE.test(fn) ? 'function' : 'url';
       if (target === 'url') checkUrl(url);
@@ -527,22 +579,17 @@ async function copyAutomations(from: pg.Client, to: pg.Client, functions: Set<st
       await to.query('BEGIN');
       const { rows } = await to.query<{ id: string }>(
         `INSERT INTO hse_scheduler.webhooks (name, table_name, events, target, function_name, url, method, headers, timeout_s, secret, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (name) DO NOTHING RETURNING id`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
-          safeName(t.name), t.table, t.events, target, target === 'function' ? fn : null, target === 'url' ? url : null,
+          hookName(t.name), t.table, t.events, target, target === 'function' ? fn : null, target === 'url' ? url : null,
           ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase()) ? method.toUpperCase() : 'POST',
           JSON.stringify(checkHeaders(cleanHeaders(given))), Math.min(30, Math.max(1, Math.ceil((Number(timeout) || 5000) / 1000))),
-          randomBytes(32).toString('hex'), target === 'url' || !!here,
+          randomBytes(32).toString('hex'), t.on && (target === 'url' || !!here),
         ],
       );
-      if (!rows[0]) {
-        await to.query('ROLLBACK');
-        warn(`Webhook "${t.name}": a webhook with this name exists already.`);
-        continue;
-      }
       await to.query(
-        `CREATE TRIGGER ${ident(`hse_wh_${rows[0].id.replace(/-/g, '')}`)} AFTER ${t.events.join(' OR ')} ON ${table('public', t.table)}
-           FOR EACH ROW EXECUTE FUNCTION hse_scheduler.enqueue_webhook('${rows[0].id}')`,
+        `CREATE TRIGGER ${ident(`hse_wh_${rows[0]!.id.replace(/-/g, '')}`)} AFTER ${t.events.join(' OR ')} ON ${table('public', t.table)}
+           FOR EACH ROW EXECUTE FUNCTION hse_scheduler.enqueue_webhook('${rows[0]!.id}')`,
       );
       await to.query('COMMIT');
       webhooks++;
@@ -562,7 +609,7 @@ async function copyAutomations(from: pg.Client, to: pg.Client, functions: Set<st
       'SELECT jobid, jobname, schedule, command, active FROM cron.job ORDER BY jobid',
     );
     for (const j of rows) {
-      const name = safeName(j.jobname ?? `job-${j.jobid}`);
+      const name = jobName(j.jobname ?? `job-${j.jobid}`);
       try {
         const p = preview(j.schedule, 'UTC', 1);
         if ('error' in p) throw new Error(`the schedule "${j.schedule}" can't be used (${p.error})`);
@@ -578,12 +625,12 @@ async function copyAutomations(from: pg.Client, to: pg.Client, functions: Set<st
           row = fn ? ['function', null, fn, null, 'POST', false] : ['url', null, null, lit, /http_get/i.test(http[0]) ? 'GET' : 'POST', false];
           warn(`Job "${name}" calls ${lit}. It is OFF: check its body and headers in Jobs & Webhooks, then turn it on.`);
         }
-        const r = await to.query(
+        await to.query(
           `INSERT INTO hse_scheduler.jobs (name, schedule, timezone, action, sql, function_name, url, method, headers, timeout_s, enabled)
-           VALUES ($1, $2, 'UTC', $3, $4, $5, $6, $7, '{}', 30, $8) ON CONFLICT (name) DO NOTHING`,
+           VALUES ($1, $2, 'UTC', $3, $4, $5, $6, $7, '{}', 30, $8)`,
           [name, j.schedule.trim().replace(/\s+/g, ' '), ...row],
         );
-        if (r.rowCount) jobs++;
+        jobs++;
       } catch (e) {
         warn(`Scheduled job "${name}" was not copied: ${clean(e, null)}`);
       }
@@ -671,7 +718,7 @@ export async function importInto(
   step: (s: string) => void,
   warn: (s: string) => void,
 ): Promise<Result> {
-  const from = await connect(src);
+  let from = await connect(src);
   const u = new URL(config.databaseUrl);
   u.pathname = `/${encodeURIComponent(dbName)}`;
   const to = new pg.Client({ connectionString: u.toString(), application_name: 'hse-dashboard-setup' });
@@ -732,7 +779,9 @@ export async function importInto(
         step('copying the data');
         await pipeSection(src, dbName, 'data', schemas, snapshot, roles);
         step('adding indexes, links and access rules');
-        for (const e of await pipeSection(src, dbName, 'post-data', schemas, snapshot, roles)) warn(e);
+        // a webhook that was switched off: its trigger isn't made here (copyAutomations converts it), so it can't be switched off either
+        const hooks = (await webhookTriggers(from)).map((t) => `trigger "${t.name}" for table "${t.table}" does not exist`);
+        for (const e of await pipeSection(src, dbName, 'post-data', schemas, snapshot, roles)) if (!hooks.some((h) => e.endsWith(h))) warn(e);
       } finally {
         await to.query(defaults('GRANT'));
       }
@@ -742,10 +791,12 @@ export async function importInto(
     const tables = await appTables(from, schemas);
     for (const t of tables) {
       const count = `SELECT count(*)::text AS n FROM ${table(t.s, t.t)}`;
+      if (snapshot) await from.query('SAVEPOINT counting'); // one count that fails must not end the whole reading
       try {
         const [a, b] = [(await from.query(count)).rows[0].n, (await to.query(count)).rows[0].n];
         if (a !== b) warn(`Table ${t.s}.${t.t}: ${a} rows in the source, ${b} here.`);
       } catch (e) {
+        if (snapshot) await from.query('ROLLBACK TO SAVEPOINT counting');
         warn(`Table ${t.s}.${t.t} could not be checked: ${(e as Error).message}`);
       }
     }
@@ -809,7 +860,9 @@ export async function importInto(
         WHERE (schemaname = 'storage' AND tablename IN ('objects', 'buckets')) OR (schemaname = 'realtime' AND tablename = 'messages')`,
     );
     for (const p of policies.rows) await tryRun(policySql(p), `Access rule "${p.policyname}" on ${p.schemaname}.${p.tablename}`);
-    const { files, buckets } = await copyFiles(src, from, to, target, warn, step);
+    await from.end().catch(() => {});
+    const { files, buckets } = await copyFiles(src, to, target, warn, step);
+    from = await reconnect(src);
     if (files) {
       step('switching file links to this server');
       await moveFileLinks(src, to, schemas, target, warn);

@@ -138,6 +138,10 @@ export async function copyFunctions(c: Cloud, to: pg.Client, target: EnvKeyInput
       warn(`Edge Function "${f.slug}": the name can't be used here (lowercase letters, digits, - and _).`);
       continue;
     }
+    if (names.includes(name)) {
+      warn(`Edge Function "${f.slug}" was not copied: another one has the same name in small letters.`);
+      continue;
+    }
     try {
       const got = await sourceOf(c, f);
       if (got.source === undefined) {
@@ -152,6 +156,7 @@ export async function copyFunctions(c: Cloud, to: pg.Client, target: EnvKeyInput
       const access = f.verify_jwt === false ? 'public' : 'api_key';
       await to.query(`INSERT INTO hse_dashboard.functions (name, access, draft) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING`, [name, access, got.source]);
       names.push(name);
+      if (name !== f.slug) warn(`Edge Function "${f.slug}" is named "${name}" here. Your app can keep calling it as before.`);
       const compiled = got.problem ? null : await compile(got.source);
       if (compiled?.ok) {
         await to.query('INSERT INTO hse_dashboard.function_versions (name, version, source, compiled, created_by) VALUES ($1, 1, $2, $3, $4)', [name, got.source, compiled.code, 'import from Supabase']);
@@ -174,9 +179,14 @@ export async function copyFunctions(c: Cloud, to: pg.Client, target: EnvKeyInput
   });
   const key = keysOf(target).functions;
   const missing: string[] = [];
+  const unusable: string[] = [];
   let set = 0;
   for (const s of secrets) {
-    if (!SECRET_KEY_RE.test(s.name) || RESERVED_SECRET.test(s.name)) continue; // SUPABASE_* are set by the server
+    if (s.name.startsWith('SUPABASE_')) continue; // set by the server
+    if (!SECRET_KEY_RE.test(s.name) || RESERVED_SECRET.test(s.name)) {
+      unusable.push(s.name);
+      continue;
+    }
     if (!s.value || /^[a-f0-9]{64}$/i.test(s.value)) {
       missing.push(s.name); // Supabase does not give out the value (only a fingerprint)
       continue;
@@ -186,6 +196,8 @@ export async function copyFunctions(c: Cloud, to: pg.Client, target: EnvKeyInput
   }
   if (set) warn(`${set} Edge Function secret${set === 1 ? ' was' : 's were'} copied to every copied function.`);
   if (missing.length) warn(`Type these secrets again in each function's Secrets tab (Supabase keeps their values hidden): ${missing.join(', ')}.`);
+  if (unusable.length)
+    warn(`Secrets not copied, their names can't be used here (capital letters, digits and _ only, not starting with HSE_, NODE_ or SB_): ${unusable.join(', ')}. Add them with another name and use that name in the function's code.`);
   return names;
 }
 

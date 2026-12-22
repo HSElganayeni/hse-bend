@@ -696,8 +696,9 @@ Where this server is stricter than Supabase, the report says so: tables whose ac
 switched **on** (no rows through the API until you add a rule), and functions that run as their owner get the
 limited owner `hse_definer`. Read the report before pointing your app at the new project. It gets new keys.
 
-Only import a project you trust: its database code runs on this server. If the dashboard restarts during an
-import, delete the new project and import again.
+Only import a project you trust: its database code runs on this server. The certificate of Supabase's own addresses
+is checked; for any other address it can't be, so import those only over a network you trust. If an import fails or the
+dashboard restarts during it, the new project shows as failed: delete it and import again.
 
 ## Roadmap
 

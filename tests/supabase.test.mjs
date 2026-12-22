@@ -56,12 +56,20 @@ CREATE SCHEMA supabase_functions;
 CREATE FUNCTION supabase_functions.http_request() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN new; END $$;
 CREATE TRIGGER wh_items AFTER INSERT OR UPDATE ON public.items FOR EACH ROW EXECUTE FUNCTION supabase_functions.http_request('https://x.supabase.co/functions/v1/hook-fn', 'POST', '{"Content-type":"application/json","Authorization":"Bearer abc","x-extra":"1"}', '{}', '2000');
 CREATE TRIGGER wh_ext AFTER DELETE ON public.notes FOR EACH ROW EXECUTE FUNCTION supabase_functions.http_request('https://hooks.example.com/x', 'POST', '{}', '{}', '1000');
+CREATE TRIGGER wh_ext AFTER INSERT ON public.items FOR EACH ROW EXECUTE FUNCTION supabase_functions.http_request('https://hooks.example.com/y', 'POST', '{}', '{}', '1000');
+ALTER TABLE public.items DISABLE TRIGGER wh_ext;
+CREATE TRIGGER wh_before BEFORE INSERT ON public.notes FOR EACH ROW EXECUTE FUNCTION supabase_functions.http_request('https://hooks.example.com/z', 'POST', '{}', '{}', '1000');
+CREATE EXTENSION file_fdw WITH SCHEMA supabase_functions; CREATE SERVER far FOREIGN DATA WRAPPER file_fdw;
+CREATE TABLE public.uncountable (id int); ALTER TABLE public.uncountable ENABLE ROW LEVEL SECURITY;
+CREATE FOREIGN TABLE supabase_functions.far_part () INHERITS (public.uncountable) SERVER far OPTIONS (filename '/does/not/exist');
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (jobid serial, jobname text, schedule text, command text, active boolean);
 INSERT INTO cron.job (jobname, schedule, command, active) VALUES
   ('nightly-clean', '0 3 * * *', 'DELETE FROM public.notes WHERE id < 0', true),
   ('ping', '*/5 * * * *', $$select net.http_post(url:='https://hooks.example.com/ping', body:='{}'::jsonb)$$, true),
-  ('secs', '10 seconds', 'select 1', true);
+  ('secs', '10 seconds', 'select 1', true),
+  ('تنظيف', '0 4 * * *', 'select 1', true),
+  ('تقرير', '0 5 * * *', 'select 2', true);
 CREATE PUBLICATION supabase_realtime FOR TABLE public.items;
 
 CREATE SCHEMA storage;
@@ -113,6 +121,7 @@ export default async function () {
     { slug: 'hook-fn', status: 'ACTIVE', verify_jwt: false, entrypoint_path: 'index.ts', files: { 'index.ts': `Deno.serve(() => Response.json({ secret: Deno.env.get('MY_SECRET') ?? null, text: 'é✓', newer: JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')).default === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') && JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS')).default === Deno.env.get('SUPABASE_ANON_KEY') && !!Deno.env.get('SUPABASE_PUBLISHABLE_KEY') }));` } },
     { slug: 'needs-lib', status: 'ACTIVE', verify_jwt: true, entrypoint_path: 'index.ts', files: { 'index.ts': `import Stripe from 'npm:stripe';\nDeno.serve(() => new Response('x'));` } },
     { slug: 'packed', status: 'ACTIVE', verify_jwt: true, entrypoint_path: 'index.ts', packed: true },
+    { slug: 'SendEmail', status: 'ACTIVE', verify_jwt: false, entrypoint_path: 'index.ts', files: { 'index.ts': `Deno.serve(() => new Response('sent'));` } },
     { slug: 'gone', status: 'REMOVED' },
   ];
   const AUTH = {
@@ -126,7 +135,7 @@ export default async function () {
     const path = req.url.replace('/v1/projects/internal', '');
     const send = (o) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o));
     if (path === '/functions') return send(FNS.map(({ files, packed, ...f }) => f));
-    if (path === '/secrets') return send([{ name: 'MY_SECRET', value: 's3cret' }, { name: 'HIDDEN', value: 'a'.repeat(64) }, { name: 'SUPABASE_URL', value: 'x' }]);
+    if (path === '/secrets') return send([{ name: 'MY_SECRET', value: 's3cret' }, { name: 'HIDDEN', value: 'a'.repeat(64) }, { name: 'SUPABASE_URL', value: 'x' }, { name: 'stripe_key', value: 'low' }]);
     if (path === '/config/auth') return send(AUTH);
     const m = /^\/functions\/([^/]+)\/body$/.exec(path);
     const f = m && FNS.find((x) => x.slug === m[1]);
@@ -174,8 +183,8 @@ export default async function () {
     r = await dash('POST', '/api/projects/supabase/check', { ...source, accessToken: 'sbp_wrongtoken0000000000000' });
     ok(r.status === 400 && !JSON.stringify(r.json).includes('sbp_wrongtoken'), `a wrong access token is refused (${r.json?.error})`);
     r = await dash('POST', '/api/projects/supabase/check', source);
-    ok(r.status === 200 && r.json.tables === 6 && r.json.users === 3 && r.json.usersWithoutEmail === 1 && r.json.files === 2, `found tables, users and files (${r.json?.error ?? JSON.stringify(r.json)})`);
-    ok(r.json?.functions === 3 && r.json?.webhooks === 2 && r.json?.jobs === 3, 'and Edge Functions, webhooks and scheduled jobs');
+    ok(r.status === 200 && r.json.tables === 7 && r.json.users === 3 && r.json.usersWithoutEmail === 1 && r.json.files === 2, `found tables, users and files (${r.json?.error ?? JSON.stringify(r.json)})`);
+    ok(r.json?.functions === 4 && r.json?.webhooks === 3 && r.json?.jobs === 5, 'and Edge Functions, webhooks and scheduled jobs');
 
     section('Supabase import · import');
     r = await dash('POST', '/api/projects/supabase/import', { ...source, name: 'HSE test supabase', ref: REF });
@@ -191,8 +200,10 @@ export default async function () {
     ok(job?.state === 'done', `finished (${job?.error ?? job?.state})`);
     for (const w of job?.warnings ?? []) console.log(`      · ${w}`);
     if (job?.state !== 'done') return;
-    ok(job.result.users === 2 && job.result.tables === 6 && job.result.files === 2 && job.result.functions === 2 && job.result.webhooks === 2 && job.result.jobs === 2, `counts (${JSON.stringify(job.result)})`);
-    ok(!job.warnings.some((w) => /rows in the source|could not be|ERROR/.test(w)), 'nothing failed or went missing');
+    ok(job.result.users === 2 && job.result.tables === 7 && job.result.files === 2 && job.result.functions === 3 && job.result.webhooks === 3 && job.result.jobs === 4, `counts (${JSON.stringify(job.result)})`);
+    const uncounted = job.warnings.filter((w) => /could not be checked/.test(w));
+    ok(uncounted.length === 1 && uncounted[0].startsWith('Table public.uncountable '), 'a table that can\'t be counted: said so, and the import goes on');
+    ok(!job.warnings.some((w) => !uncounted.includes(w) && /rows in the source|could not be|ERROR/.test(w)), 'nothing failed or went missing');
     const wide = job.warnings.find((w) => w.startsWith('OPEN TO EVERYONE'));
     ok(wide?.includes('public.profiles') && !/items|private_stuff/.test(wide), `tables open to everyone are named (${wide?.slice(0, 150)})`);
     const envs = ((await dash('GET', '/api/projects')).json?.projects ?? []).flatMap((p) => p.environments);
@@ -200,7 +211,7 @@ export default async function () {
 
     ok(envs.find((e) => e.ref === REF)?.has_import_report === true, 'the project says it has a report');
     const kept = (await db.query('SELECT import_report AS r FROM hse_platform.environments WHERE ref = $1', [REF])).rows[0]?.r;
-    ok(kept?.state === 'done' && kept.warnings.length === job.warnings.length && kept.result?.tables === 6 && !Number.isNaN(Date.parse(kept.at)), 'the report is kept with the project');
+    ok(kept?.state === 'done' && kept.warnings.length === job.warnings.length && kept.result?.tables === 7 && !Number.isNaN(Date.parse(kept.at)), 'the report is kept with the project');
     ok(!JSON.stringify(kept).includes(TOKEN) && !JSON.stringify(kept).includes(KEY) && !JSON.stringify(kept).includes('s3cret'), 'with no secret in it');
     const again = await dash('GET', `/api/projects/supabase/import/${REF}`);
     ok(again.json?.at === kept?.at, 'and can be opened again');
@@ -250,7 +261,7 @@ export default async function () {
     ok(res.ok && said.secret === 's3cret' && said.text === 'é✓', 'a copied function runs, with its secret and its accents');
     ok(said.newer, 'keys under the newer Supabase names too');
     const fns = await rows(`SELECT name, access, active_version FROM hse_dashboard.functions ORDER BY name`);
-    ok(fns.length === 2 && fns[0].name === 'hook-fn' && fns[0].access === 'public' && fns[1].name === 'needs-lib' && fns[1].active_version === null && fns[1].access === 'api_key', 'access follows verify_jwt; the other is a draft');
+    ok(fns.length === 3 && fns[0].name === 'hook-fn' && fns[0].access === 'public' && fns[1].name === 'needs-lib' && fns[1].active_version === null && fns[1].access === 'api_key' && fns[2].name === 'sendemail' && fns[2].active_version === 1, 'access follows verify_jwt; the other is a draft');
     const pics = await rows(`SELECT id, url, info->>'img' AS img, list[1] AS first, touched FROM public.pics ORDER BY id`);
     const now = new RegExp(`^https?://[^/]+/p/${REF}/storage/v1/object/public/docs/`);
     ok(now.test(pics[0]?.url) && pics[0].url.endsWith('/a b.png') && now.test(pics[0].img) && now.test(pics[0].first), `links to public files point here: text, JSON and lists (${pics[0]?.url})`);
@@ -258,13 +269,17 @@ export default async function () {
     ok(pics.every((p) => p.touched === 0), "the app's own triggers did not run for it");
     ok(w(/File links switched/) && w(/still mention your Supabase address.*pics\.url/) && w(/written in the code of: .*old_link/), 'the report says what was switched and what was not');
     const hooks = await rows(`SELECT name, table_name, events, target, function_name, url, headers, enabled, timeout_s FROM hse_scheduler.webhooks ORDER BY name`);
-    ok(hooks.length === 2 && hooks[0].target === 'url' && hooks[0].url === 'https://hooks.example.com/x' && hooks[0].events.join() === 'DELETE' && hooks[0].enabled, 'a webhook to an address');
-    ok(hooks[1].target === 'function' && hooks[1].function_name === 'hook-fn' && hooks[1].enabled && hooks[1].events.sort().join() === 'INSERT,UPDATE' && hooks[1].timeout_s === 2 && hooks[1].headers['x-extra'] === '1' && !('Authorization' in hooks[1].headers), 'a webhook to a function: events, time limit, own headers kept, Supabase key dropped');
+    ok(hooks.length === 3 && hooks[0].target === 'url' && hooks[0].url === 'https://hooks.example.com/x' && hooks[0].events.join() === 'DELETE' && hooks[0].enabled, 'a webhook to an address');
+    ok(hooks[1].name === 'wh_ext_2' && !hooks[1].enabled && w(/"wh_ext" is named "wh_ext_2"/), 'one with the same name gets a number; switched off at Supabase stays off');
+    ok(w(/"wh_before" on notes was not copied/), 'one that runs before the change: said so');
+    ok(hooks[2].target === 'function' && hooks[2].function_name === 'hook-fn' && hooks[2].enabled && hooks[2].events.sort().join() === 'INSERT,UPDATE' && hooks[2].timeout_s === 2 && hooks[2].headers['x-extra'] === '1' && !('Authorization' in hooks[2].headers), 'a webhook to a function: events, time limit, own headers kept, Supabase key dropped');
     await rows(`INSERT INTO public.items (title) VALUES ('hook me')`);
     ok((await rows(`SELECT count(*)::int AS n FROM hse_scheduler.webhook_events`))[0]?.n >= 1, 'the webhook fires on a new row');
     const jobsRows = await rows(`SELECT name, schedule, action, enabled, url FROM hse_scheduler.jobs ORDER BY name`);
-    ok(jobsRows.length === 2 && jobsRows[0].name === 'nightly-clean' && jobsRows[0].action === 'sql' && jobsRows[0].enabled, 'a SQL job');
-    ok(jobsRows[1].name === 'ping' && jobsRows[1].action === 'url' && jobsRows[1].url === 'https://hooks.example.com/ping' && !jobsRows[1].enabled, 'a job that calls an address: copied OFF, to check');
+    const jobOf = (n) => jobsRows.find((j) => j.name === n);
+    ok(jobsRows.length === 4 && jobOf('nightly-clean')?.action === 'sql' && jobOf('nightly-clean').enabled, 'a SQL job');
+    ok(!!jobOf('imported') && !!jobOf('imported_2') && w(/"تقرير" is named "imported_2"/), 'jobs named in Arabic: both kept, and the report says how they are named');
+    ok(jobOf('ping')?.action === 'url' && jobOf('ping').url === 'https://hooks.example.com/ping' && !jobOf('ping').enabled, 'a job that calls an address: copied OFF, to check');
     ok(w(/"secs" was not copied/), 'a job with a schedule not supported: said so');
     const st = (await dash('GET', '/api/auth-settings', undefined, as(REF))).json;
     const gen = st?.general ?? st?.settings?.general;
@@ -275,6 +290,25 @@ export default async function () {
     ok(w(/Google sign-in: type the client secret/) && w(/email server: .*type it/i), 'secrets Supabase hides: the report says what to type again');
     const tpl = (st?.templates ?? st?.settings?.templates)?.recovery;
     ok(tpl?.subject === 'Reset it' && /Reset:/.test(tpl?.html ?? ''), 'a changed email text');
+
+    ok(w(/^Secrets not copied.*stripe_key/) && !w(/SUPABASE_URL/), 'a secret whose name can\'t be used: named');
+    const caps = await waitFor(async () => {
+      const f = await fetch(`${env.url}/p/${REF}/functions/v1/SendEmail`);
+      return f.ok ? f.text() : null;
+    }, 20_000);
+    ok(caps === 'sent', 'a function with capitals in its name is still called the same way');
+
+    section('Supabase import · not finished');
+    const state = (st) => db.query(`UPDATE hse_platform.environments SET status = $2::text, import_report = import_report || jsonb_build_object('state', $3::text) WHERE ref = $1`, [REF, st, st === 'failed' ? 'failed' : 'done']);
+    await state('failed');
+    try {
+      const half = ((await dash('GET', '/api/projects')).json?.projects ?? []).flatMap((p) => p.environments).find((e) => e.ref === REF);
+      ok(half?.half_imported === true, 'the list says it is not complete');
+      const again = await dash('POST', `/api/environments/${REF}/retry`);
+      ok(again.status === 400 && /data is missing/.test(again.json?.error), 'Retry does not turn a failed import into a "ready" project');
+    } finally {
+      await state('ready');
+    }
 
     section('Supabase import · source untouched');
     ok((await src.query('SELECT count(*)::int AS n FROM public.items')).rows[0].n === 3, 'still the same');

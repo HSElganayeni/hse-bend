@@ -9,7 +9,7 @@ import { config } from './config.js';
 import { controlPool, projects } from './db.js';
 import type { Env } from './projects.js';
 import { changeRoutes } from './changes.js';
-import { deleteDueEnvironments, projectRoutes, writeEnvIndex } from './projects-admin.js';
+import { deleteDueEnvironments, failInterrupted, projectRoutes, writeEnvIndex } from './projects-admin.js';
 import { migrate } from './migrate.js';
 import { ApiError } from './errors.js';
 import { adminAuthRoutes, loadAdmin, printSetupCodeIfNeeded, requireAdmin } from './admin-auth.js';
@@ -220,6 +220,7 @@ if (existsSync(clientDir)) {
 async function main(): Promise<void> {
   // The install's own database must be ready; other project environments are best effort.
   await projects.run(projects.defaultEnv(), () => migrate((m) => app.log.info(m)));
+  await failInterrupted().catch((e) => app.log.error({ err: e }, 'could not check for cut-off set-ups'));
   await projects.forEach(async (env) => {
     if (!env.isDefault) await migrate((m) => app.log.info(`${env.ref}: ${m}`));
     // Rebuild the deployed functions from the database (e.g. after a restore or a fresh volume).

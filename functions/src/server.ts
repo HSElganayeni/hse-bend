@@ -84,7 +84,7 @@ const HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade',
 
 async function handle(req: FastifyRequest, reply: FastifyReply) {
   const m = /^\/functions\/v1\/([^/?]+)(\/[^?]*)?(\?.*)?$/.exec(req.url);
-  const name = m?.[1] ?? '';
+  const name = (m?.[1] ?? '').toLowerCase(); // names are in small letters here; apps from Supabase may call "SendEmail"
   if (!NAME_RE.test(name)) return err(reply, 404, 'not_found', 'Function not found');
   // Which project environment (docs/TECHNICAL.md): set by the gateway from /p/<ref>/…
   const env = envFor(req.headers['x-hse-project']);

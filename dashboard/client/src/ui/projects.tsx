@@ -20,6 +20,8 @@ export interface Environment {
   delete_at?: string | null;
   keys_reset_at?: string | null;
   has_import_report?: boolean;
+  /** an import from Supabase that didn't finish: delete it and import again */
+  half_imported?: boolean;
   apiUrl: string;
 }
 export interface Project {
@@ -829,9 +831,11 @@ export function EnvTable({ project: p, actions: a, withDelete = false, switchPag
                   ))}
                 {e.status === 'failed' && (
                   <>
-                    <button className="btn small" disabled={!!busy} onClick={() => run(e.ref, () => api.post(`/api/environments/${e.ref}/retry`), `${e.ref} is ready`)}>
-                      {busy === e.ref ? 'Retrying…' : 'Retry'}
-                    </button>
+                    {!e.half_imported && (
+                      <button className="btn small" disabled={!!busy} onClick={() => run(e.ref, () => api.post(`/api/environments/${e.ref}/retry`), `${e.ref} is ready`)}>
+                        {busy === e.ref ? 'Retrying…' : 'Retry'}
+                      </button>
+                    )}
                     {del(e, true)}
                   </>
                 )}
