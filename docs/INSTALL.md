@@ -25,18 +25,23 @@ Replace `example.com` with your own domain everywhere below. Run the commands on
 Use your system's own tools for these. Most providers' guides cover them; the exact commands depend on your Linux.
 
 1. **Your own user with an SSH key** (here `admin`: pick any name, and use it below), allowed to use `sudo`.
+   If the server says `sudo: command not found`, sign in as `root` once, install the `sudo` package, and add your
+   user to the `sudo` group (`wheel` on some systems). Then sign in as your user again: everything below runs as
+   that user, not as `root`.
    Check that `ssh admin@SERVER` works from your computer, then **turn off password and root logins** for SSH
    (`PasswordAuthentication no` and `PermitRootLogin no` in `/etc/ssh/sshd_config`, then restart SSH).
 2. **A firewall that allows only SSH (22), HTTP (80) and HTTPS (443 TCP and UDP).** Your system's firewall or your
    provider's cloud firewall both work.
 3. **Automatic security updates** turned on.
-4. **git and curl** installed.
+4. **git, curl and openssl** installed.
 5. **Docker Engine with the Compose plugin**, from Docker's official guide for your system:
-   <https://docs.docker.com/engine/install/>. Then let your user run it, and log out and back in:
+   <https://docs.docker.com/engine/install/>. Then let your user run it (`$USER` is filled in for you: type it as it is):
 
    ```sh
-   sudo usermod -aG docker admin
+   sudo usermod -aG docker $USER
    ```
+
+   Log out and sign in again, or Docker will say "permission denied".
 
 Check it: `docker compose version` should print a version.
 
@@ -63,7 +68,7 @@ and grey.
 | **B. Cloudflare, DNS only** (grey cloud) | A / AAAA record, grey | — | nothing |
 | **C. Cloudflare proxy** (orange cloud): hides the server's address, filters attacks | A / AAAA record, orange | SSL/TLS mode **Full (strict)** | nothing |
 | **D. C + lock**: only Cloudflare may reach the API | as C | as C | `PROXY_MODE=cloudflare-only` |
-| **E. Cloudflare Tunnel**: no open ports (e.g. a machine at home or behind a firewall) | tunnel route → `http://localhost:8000` | Zero Trust → Tunnels | nothing (see below) |
+| **E. Cloudflare Tunnel**: no open ports (e.g. a machine at home or behind a firewall) | made by the tunnel | a tunnel with two routes | its own steps: [Tunnel setup](#tunnel-setup-no-open-ports) |
 
 Recommended: **B** to start (simplest), **C** once it works. A–D use this guide as written (Caddy gets the
 HTTPS certificate). The dashboard's own address (step 5) works in A–D the same way.
@@ -78,11 +83,8 @@ HTTPS certificate). The dashboard's own address (step 5) works in A–D the same
   the record to grey, remove `PROXY_MODE=cloudflare-only` and deploy first. `preflight.sh` reminds you.
 - Cloudflare's address list is in `deploy/Caddyfile` (it rarely changes: https://www.cloudflare.com/ips/).
 
-**E. Cloudflare Tunnel:** no Caddy and no ports 80/443. Install `cloudflared` on the server, create a
-tunnel in Cloudflare Zero Trust, and route `api.example.com` → `http://localhost:8000`. Start the stack
-with plain `docker compose up -d --build` (not `deploy.sh`, which adds Caddy), with `API_EXTERNAL_URL=https://api.example.com`
-in `.env`. The gateway believes Cloudflare's visitor address only from the server itself (where
-`cloudflared` runs); from anywhere else it is ignored.
+**E is different:** no Caddy, no ports 80/443 and no `deploy.sh`. Do step 1, then follow
+[Tunnel setup](#tunnel-setup-no-open-ports) instead of steps 2–5.
 
 ## 3. Get the code and the settings
 
@@ -90,7 +92,7 @@ One folder per app: the backend next to your app's own repo (where its `db/migra
 Here the folder is `/opt/myapp`: use any name.
 
 ```sh
-sudo mkdir -p /opt/myapp && sudo chown admin:admin /opt/myapp && cd /opt/myapp
+sudo mkdir -p /opt/myapp && sudo chown $USER: /opt/myapp && cd /opt/myapp
 git clone https://github.com/HSElganayeni/hse-bend.git backend
 git clone https://github.com/YOUR-ACCOUNT/YOUR-APP.git app     # optional: only if your app has SQL migrations
 cd backend
@@ -241,7 +243,7 @@ restored is only a hope.
 
 ## 8. Updating
 
-When there's a new version (after merging a PR):
+When there's a new version (with a tunnel, use [its own update steps](#updating-with-a-tunnel)):
 
 ```sh
 cd /opt/myapp/backend
@@ -266,6 +268,80 @@ certificate is close to expiring — and again when it's fixed. Email goes throu
 in Authentication; WhatsApp needs an approved Meta template with one value (`{{1}}`) for the alert text.
 Alerts come from the server itself, so if the whole server is down nothing arrives: add a free outside
 uptime check (e.g. Uptime Kuma on another machine, or any uptime service) on `https://api.example.com/health`.
+
+## Tunnel setup (no open ports)
+
+For a machine at home, a virtual machine, or a server behind a firewall. Cloudflare's `cloudflared` program connects
+out from your server, so nothing has to be opened. You need your domain on Cloudflare (the free plan is enough).
+Do step 1 first; the firewall then only needs SSH (22).
+
+**1. Get the code and make the settings:**
+
+```sh
+sudo mkdir -p /opt/myapp && sudo chown $USER: /opt/myapp && cd /opt/myapp
+git clone https://github.com/HSElganayeni/hse-bend.git backend
+cd backend
+bash scripts/generate-secrets.sh
+chmod 600 .env
+nano .env
+```
+
+In `.env`, set only these. Leave `HSE_ENV` as it is, and don't add `COMPOSE_FILE`, `API_DOMAIN` or `ACME_EMAIL`:
+
+| Setting | Value |
+|---|---|
+| `API_EXTERNAL_URL` | `https://api.example.com` |
+| `SITE_URL` | your website or app link, `https://…` |
+| `DASHBOARD_ALLOWED_HOSTS` | `dashboard.example.com` (add this line; without it the dashboard refuses that address) |
+
+**2. Start it.** The first time takes several minutes:
+
+```sh
+docker compose up -d --build
+sh scripts/status.sh
+```
+
+Every service should have a ✓. "No backup yet" is normal.
+
+**3. Make the tunnel.** In the Cloudflare dashboard, open **Zero Trust → Networks → Tunnels** (or **Connectors**),
+create a **Cloudflared** tunnel, choose your server's system, and run the install command it shows on the server.
+That command contains a secret token: don't share it. When the tunnel shows as connected, add two public addresses:
+
+| Address | Type | URL |
+|---|---|---|
+| `api.example.com` | HTTP | `localhost:8000` |
+| `dashboard.example.com` | HTTP | `localhost:8001` |
+
+Cloudflare makes the DNS records and the HTTPS certificates. Don't want the dashboard on the internet? Leave out the
+second address and use the SSH tunnel in step 5 (A).
+
+**4. Check and sign in.** `https://api.example.com/health` answers `{"status":"ok"}`. Get the setup code (step 5),
+open `https://dashboard.example.com`, and create your admin account. **Turn on 2-step sign-in right away** (Your
+account, bottom-left): anyone who finds the address can try to sign in.
+
+**5. Before real users:**
+- Set up email in the dashboard (**Authentication → Emails**). Until you do, sign-up and password emails are
+  **not sent**: they are written to the server's log, with their links.
+- Set up backups (section 6).
+
+The server knows each API visitor's real address through the tunnel. Cloudflare's address is believed only when it
+comes from the server itself, where `cloudflared` runs.
+
+### Updating with a tunnel
+
+```sh
+cd /opt/myapp/backend
+sh scripts/backup.sh
+git pull --ff-only
+sh scripts/update-env.sh
+docker compose rm -f -s -v db-migrate db-project-migrate
+docker compose up -d --build
+docker compose exec -T gateway nginx -s reload
+sh scripts/status.sh
+```
+
+Run them one at a time, and stop if one shows an error. Afterwards `dashboard` should say it started a moment ago when
+the update changed it. Never run `docker compose down -v`: it deletes all the data.
 
 ## Notes
 
