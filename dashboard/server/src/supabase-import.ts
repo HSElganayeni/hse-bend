@@ -12,6 +12,7 @@ import { policySql } from './changes.js';
 import { config } from './config.js';
 import { envApiKey, type EnvKeyInput } from './envkeys.js';
 import { bad } from './errors.js';
+import { reEscape, switchFileLinks } from './file-links.js';
 import { checkHeaders, checkUrl, preview } from './routes/automations.js';
 import { SUPABASE_CA } from './supabase-ca.js';
 import { copyFunctions, copySettings, inspectCloud, projectRefOf, SUPABASE_API, type Cloud } from './supabase-cloud.js';
@@ -650,36 +651,16 @@ function sourceHosts(src: Source): string[] {
 /** Links to the source's public files, kept in the app's own rows, now point at the copies here. */
 async function moveFileLinks(src: Source, to: pg.Client, schemas: string[], target: EnvKeyInput, warn: (s: string) => void) {
   const hosts = sourceHosts(src);
-  const path = '/storage/v1/object/public/';
-  const here = `${config.apiBaseUrl}/p/${target.ref}${path}`;
-  const { rows: cols } = await to.query<{ s: string; t: string; c: string; type: string }>(
-    `SELECT n.nspname AS s, c.relname AS t, a.attname AS c, format_type(a.atttypid, a.atttypmod) AS type
-       FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = ANY($1) AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
-        AND a.atttypid = ANY ('{text,varchar,json,jsonb,text[],varchar[],jsonb[]}'::regtype[]) ORDER BY 1, 2, a.attnum`,
-    [schemas],
-  );
-  const changed: string[] = [];
+  if (!hosts.length) return;
+  const links = await switchFileLinks(to, schemas, `(?:${hosts.map(reEscape).join('|')})`, target.ref);
+  for (const f of links.failed) warn(`File links in ${f.column} still point to Supabase: ${f.error}`);
+  const failed = new Set(links.failed.map((f) => f.column));
+  const changed = links.changed.map((x) => `${x.column} (${x.rows})`);
   const left: string[] = [];
-  // the app's own triggers (updated_at, notifications) are not for this change
-  await to.query(`SET session_replication_role = 'replica'`);
-  try {
-    for (const { s, t, c, type } of cols) {
-      const col = ident(c);
-      try {
-        const value = hosts.reduce((v, _, i) => `replace(${v}, $${i + 2}, $1)`, `${col}::text`);
-        const has = hosts.map((_, i) => `strpos(${col}::text, $${i + 2}) > 0`).join(' OR ');
-        const r = await to.query(`UPDATE ${table(s, t)} SET ${col} = (${value})::${type} WHERE ${has}`, [here, ...hosts.map((h) => h + path)]);
-        if (r.rowCount) changed.push(`${s}.${t}.${c} (${r.rowCount})`);
-      } catch (e) {
-        warn(`File links in ${s}.${t}.${c} still point to Supabase: ${(e as Error).message}`);
-        continue;
-      }
-      const rest = await to.query(`SELECT 1 FROM ${table(s, t)} WHERE ${hosts.map((_, i) => `strpos(${col}::text, $${i + 1}) > 0`).join(' OR ')} LIMIT 1`, hosts);
-      if (rest.rowCount) left.push(`${s}.${t}.${c}`);
-    }
-  } finally {
-    await to.query(`SET session_replication_role = 'origin'`);
+  for (const { s, t, c } of links.columns) {
+    if (failed.has(`${s}.${t}.${c}`)) continue;
+    const rest = await to.query(`SELECT 1 FROM ${table(s, t)} WHERE ${hosts.map((_, i) => `strpos(${ident(c)}::text, $${i + 1}) > 0`).join(' OR ')} LIMIT 1`, hosts);
+    if (rest.rowCount) left.push(`${s}.${t}.${c}`);
   }
   if (changed.length) warn(`File links switched to this server (rows): ${changed.join(', ')}. They use ${config.apiBaseUrl}: if that address changes later, these links have to change too.`);
   if (left.length) warn(`Some values still mention your Supabase address (not public file links): ${left.join(', ')}.`);

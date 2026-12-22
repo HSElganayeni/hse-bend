@@ -22,6 +22,7 @@ import { BACKUP_DIR, dbArgs, run } from './changes.js';
 import { config } from './config.js';
 import { envApiKey, envDataSecret, type EnvKeyInput } from './envkeys.js';
 import { bad } from './errors.js';
+import { switchFileLinks, type LinkSwitch } from './file-links.js';
 
 export const EXPORT_DIR = join(BACKUP_DIR, '_exports');
 const WORK_DIR = join(BACKUP_DIR, '_work');
@@ -416,4 +417,20 @@ export async function restoreFiles(target: EnvKeyInput, u: Unpacked): Promise<nu
     n++;
   }
   return n;
+}
+
+/** Links to the project's own public files, saved in its rows, now point at the copies here.
+ *  Matched by the old project's address name on any server: its address may have changed since a link was saved. */
+export async function restoreFileLinks(dbName: string, target: EnvKeyInput, u: Unpacked): Promise<LinkSwitch> {
+  const old = u.manifest.source?.ref;
+  if (typeof old !== 'string' || !/^[a-z0-9-]{1,40}$/.test(old)) return { columns: [], changed: [], failed: [] };
+  return withClient(dbName, async (c) => {
+    // the app's own schemas: not the platform's, not an extension's
+    const { rows } = await c.query<{ n: string }>(
+      `SELECT nspname AS n FROM pg_namespace n
+        WHERE nspname !~ '^(pg_|hse_)' AND nspname <> ALL ('{information_schema,auth,storage,realtime,messaging,extensions}')
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_namespace'::regclass AND d.objid = n.oid AND d.deptype = 'e')`,
+    );
+    return switchFileLinks(c, rows.map((r) => r.n), `https?://[^/[:space:]"'<>()]+/p/${old}`, target.ref);
+  });
 }

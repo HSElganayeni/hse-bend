@@ -596,6 +596,10 @@ server or another one: give it a name and address, pick the file, type its passw
 its own new keys (put them in your apps); users keep their passwords; secrets are encrypted
 again with the new project's keys.
 
+Links to the project's public files that are saved in its rows (`…/p/<old address>/storage/v1/object/public/…`)
+are switched to the new project; the app's triggers don't run for this. Signed links and addresses
+written in code (functions, jobs, webhooks) are not changed.
+
 - An archived environment: restore it first (its files are only reachable while it runs), then
   export, then archive or delete it again.
 - The first project is the install itself (it also holds the dashboard's admins): back it up

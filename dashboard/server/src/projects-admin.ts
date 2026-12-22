@@ -19,7 +19,7 @@ import { controlPool, projects } from './db.js';
 import { envApiKey, REF_RE } from './envkeys.js';
 import { ApiError, bad, notFound } from './errors.js';
 import { publish } from './functions-store.js';
-import { checkPassword, EXPORT_DIR, EXPORT_FILE_RE, exportEnvironment, openUpload, restoreDatabase, restoreFiles } from './transfer.js';
+import { checkPassword, EXPORT_DIR, EXPORT_FILE_RE, exportEnvironment, openUpload, restoreDatabase, restoreFileLinks, restoreFiles } from './transfer.js';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { migrate } from './migrate.js';
@@ -585,8 +585,11 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         }
         await provision(row); // upgrades it, sets up the services, publishes its functions
         const files = await restoreFiles(target, u);
-        await logActivity(req, 'project_imported', `${ref} from ${u.manifest.source.ref} (${files} files)`);
-        return { ok: true, ref, files, from: u.manifest.source };
+        // the project is in place by now: links that can't be switched are reported, not a failed import
+        const links = await restoreFileLinks(row.db_name, target, u).catch((e: Error) => ({ changed: [], failed: [{ column: 'all tables', error: e.message }] }));
+        const switched = links.changed.reduce((n, x) => n + x.rows, 0);
+        await logActivity(req, 'project_imported', `${ref} from ${u.manifest.source.ref} (${files} files, file links switched in ${switched} places)`);
+        return { ok: true, ref, files, links: switched, linksFailed: links.failed, from: u.manifest.source };
       });
     } finally {
       await rm(u.dir, { recursive: true, force: true });

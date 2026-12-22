@@ -332,9 +332,10 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
         headers: { 'X-HSE-Request': '1', 'Content-Type': 'application/x-hse-export', 'X-HSE-Export-Password': encodeURIComponent(pass) },
         body: file,
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; ref?: string; files?: number };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; ref?: string; files?: number; links?: number; linksFailed?: { column: string }[] };
       if (!res.ok) throw new Error(data.error ?? `Import failed (${res.status})`);
-      toast(`Project "${name}" imported (${data.files ?? 0} files). Its keys are new: put them in your apps.`);
+      toast(`Project "${name}" imported (${plural(data.files ?? 0, 'file')}${data.links ? `, saved file links switched to this server in ${plural(data.links, 'place')}` : ''}). Its keys are new: put them in your apps.`);
+      if (data.linksFailed?.length) toast(`File links in ${data.linksFailed.map((x) => x.column).join(', ')} still point to the old server: check them.`, 'bad');
       changed();
       onClose(); // the page no longer reloads: close before switching
       switchEnv(data.ref ?? shownRef);

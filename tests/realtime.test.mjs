@@ -76,7 +76,12 @@ export default async function () {
     const states = await Promise.all([a.ready, b.ready, af.ready, off.ready, anon.ready]);
     ok(states.every((s) => s === 'SUBSCRIBED'), `subscribed (${states.join(', ')})`);
 
-    await A.from(TABLE).insert({ user_id: ua.id, body: 'from A', n: 1 });
+    // the database API notices a new table a moment after it is made
+    const t0 = Date.now();
+    const known = await waitFor(async () => !(await A.from(TABLE).select('id').limit(1)).error, 10_000);
+    ok(known, `the API knows the new table (after ${Date.now() - t0} ms)`);
+    const first = await A.from(TABLE).insert({ user_id: ua.id, body: 'from A', n: 1 });
+    ok(!first.error, `row added (${first.error ? `${first.error.code} ${first.error.message}` : 'ok'})`);
     await waitFor(() => a.got.length >= 1, 4000);
     ok(a.got[0]?.eventType === 'INSERT' && a.got[0]?.new?.body === 'from A', 'owner gets their insert');
     await B.from(TABLE).insert({ user_id: ub.id, body: 'from B', n: 2 });

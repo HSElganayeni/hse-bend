@@ -35,6 +35,16 @@ export default async function () {
   const anon = await anonOf(SRC);
   await dash('POST', '/api/sql', { query: `CREATE TABLE public.items (id int PRIMARY KEY, label text); INSERT INTO public.items VALUES (1, 'one'), (2, 'اثنان');
     ALTER TABLE public.items ENABLE ROW LEVEL SECURITY; CREATE POLICY "read" ON public.items FOR SELECT TO anon USING (true); GRANT SELECT ON public.items TO anon;` }, as(SRC));
+  // saved file links: this server's, one from an address it had before, one of another project, and a trigger that must stay quiet
+  const pub = '/storage/v1/object/public/docs/a.png';
+  const others = [`${env.url}/p/${SRC}-other${pub}`, `https://cdn.example.com${pub}`];
+  await dash('POST', '/api/sql', { query: `CREATE TABLE public.pics (id int PRIMARY KEY, url text, more jsonb, list text[], small varchar(120) CHECK (small NOT LIKE '%/p/${DST}/%'), touched int NOT NULL DEFAULT 0);
+    CREATE FUNCTION public.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.touched := OLD.touched + 1; RETURN NEW; END $$;
+    CREATE TRIGGER touch BEFORE UPDATE ON public.pics FOR EACH ROW EXECUTE FUNCTION public.touch();
+    INSERT INTO public.pics (id, url, more, list, small) VALUES
+      (1, 'http://localhost:8005/p/${SRC}${pub}', '{"a": ["https://old.example.com/p/${SRC}${pub}", 5]}', ARRAY['x', 'https://old.example.com/p/${SRC}${pub}'], NULL),
+      (2, 'see https://old.example.com/p/${SRC}${pub} and http://localhost:8005/p/${SRC}${pub}', NULL, NULL, 'http://a.test/p/${SRC}${pub}'),
+      (3, '${others[0]}', '{"b": "${others[1]}"}', NULL, NULL);` }, as(SRC));
   const email = `tx-${Date.now()}@hse-test.invalid`;
   r = await call(SRC, '/auth/v1/admin/users', sk, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'Test-password-1', email_confirm: true }) });
   ok(r.ok, 'a user');
@@ -84,6 +94,18 @@ export default async function () {
   section('Import · a new project');
   r = await importFile(file, PASS);
   ok(r.status === 200 && r.json?.files === 1, `imported (${r.json?.error ?? 'ok'})`);
+  ok(r.json?.links === 4 && r.json?.linksFailed?.length === 1 && r.json.linksFailed[0].column === 'public.pics.small', `file links switched; the column that refuses is named (${JSON.stringify([r.json?.links, r.json?.linksFailed])})`);
+  {
+    const q = await dash('POST', '/api/sql', { query: 'SELECT * FROM public.pics ORDER BY id' }, as(DST));
+    const [p1, p2, p3] = q.json?.results?.[0]?.rows ?? [];
+    const now = p1?.url ?? '';
+    ok(now.endsWith(`/p/${DST}${pub}`) && p1?.more?.a?.[0] === now && p1?.more?.a?.[1] === 5 && p1?.list?.[1] === now, `in text, JSON and lists (${now})`);
+    ok(p2?.url === `see ${now} and ${now}`, 'more than one in a text');
+    ok(p3?.url === others[0] && p3?.more?.b === others[1], "other projects' and other sites' links are left alone");
+    ok([p1, p2, p3].every((p) => p?.touched === 0), "the app's triggers did not run");
+    const src = await dash('POST', '/api/sql', { query: `SELECT count(*)::int AS n FROM public.pics WHERE url LIKE '%/p/${DST}/%'` }, as(SRC));
+    ok(src.json?.results?.[0]?.rows?.[0]?.n === 0, 'the exported project is unchanged');
+  }
   const sk2 = await keyOf(DST);
   const anon2 = await anonOf(DST);
   ok(sk2 && sk2 !== sk && anon2 !== anon, 'it has its own keys');
