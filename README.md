@@ -56,7 +56,7 @@ It checks everything, makes a backup, gets the new version, and restarts. Your d
 
 - **Dashboard (web):** comes with every install. Open it through a secure SSH tunnel, or give it its own
   address like `https://dashboard.example.com`: see [Open the dashboard](docs/INSTALL.md#5-open-the-dashboard).
-- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place. Intel and Apple-chip Macs, macOS 11 or newer. [Download for Mac](https://github.com/HSElganayeni/hse-bend/releases/tag/mac-v0.5.1)
+- **Desktop app (macOS):** the dashboard in its own window, with all your servers in one place. Intel and Apple-chip Macs, macOS 11 or newer. [Download for Mac](https://github.com/HSElganayeni/hse-bend/releases/tag/mac-v0.5.2)
 - **iPhone, iPad and Android:** coming soon.
 
 ## Learn more
