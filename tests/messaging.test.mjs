@@ -266,7 +266,57 @@ export default async function () {
       headers: { apikey: env.anon, 'x-hse-internal-key': 'a'.repeat(64), 'content-type': 'application/json' },
       body: JSON.stringify({ to: 'x@example.org', subject: 'x', text: 'y' }),
     });
-    ok(guessKey.status === 401 || guessKey.status === 403, "messaging's internal email key can't be used from outside");
+    ok(guessKey.status === 401 || guessKey.status === 403, 'a guessed internal email key is refused from outside');
+    // The same call messaging makes, straight to HSE Auth (an empty body: nothing is sent).
+    const toAuth = (key, path = '/admin/email', method = 'POST') =>
+      fetch(`http://auth:9999${path}`, {
+        method,
+        headers: { 'x-hse-internal-key': key, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+        body: method === 'POST' ? '{}' : undefined,
+      });
+    const realKey = env.internalEmailKey ?? '';
+    ok(realKey.length >= 32 && (await toAuth(realKey)).status === 400, 'HSE Auth accepts the internal email key without an API key');
+    ok((await toAuth('a'.repeat(realKey.length))).status === 401, 'a wrong internal key is refused');
+    ok((await toAuth('é'.repeat(realKey.length))).status === 401, 'a wrong key with odd characters is refused, not an error');
+    ok((await toAuth(realKey, '/admin/users', 'GET')).status === 401, 'the internal key opens nothing but emails');
+    const realKeyOutside = await fetch(`${env.url}/auth/v1/admin/email`, {
+      method: 'POST',
+      headers: { apikey: env.anon, 'x-hse-internal-key': realKey, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    ok(realKeyOutside.status === 401 || realKeyOutside.status === 403, 'even the real internal key does nothing from outside');
+    // One email all the way, in a throwaway project: it has no mail server, so HSE Auth prints the
+    // email instead of sending it (development only). This stack's own mail server is never used.
+    const REF = `${PREFIX}-mail`;
+    const as = { headers: { 'x-hse-project': REF } };
+    const drop = async () => {
+      if (!((await dash('GET', '/api/projects')).json?.projects ?? []).some((p) => p.ref === REF)) return;
+      await dash('POST', `/api/projects/${REF}/archive`);
+      await dash('DELETE', `/api/projects/${REF}`, { confirm: REF });
+    };
+    await drop();
+    try {
+      r = await dash('POST', '/api/projects', { name: 'HSE test mail', ref: REF });
+      const authSettings = (await dash('GET', '/api/auth-settings', undefined, as)).json;
+      const noServer = (authSettings?.settings ?? authSettings)?.smtp?.host === '';
+      ok(r.status === 200 && noServer, 'throwaway project without a mail server');
+      if (noServer) {
+        const key = (await dash('POST', '/api/settings/reveal-service-key', {}, as)).json?.serviceKey;
+        const sent = await fetch(`${env.url}/p/${REF}/messaging/v1/email`, {
+          method: 'POST',
+          headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ to: `${PREFIX}@hse-test.internal`, subject: 'Hello', html: '<p>x</p>' }),
+        }).then((x) => x.json());
+        let seen;
+        await waitFor(async () => {
+          seen = (await dash('GET', `/api/messaging/messages/${sent.id}`, undefined, as)).json?.deliveries?.[0];
+          return ['sent', 'failed'].includes(seen?.status);
+        }, 15000);
+        ok(seen?.status === 'sent', `an email goes from messaging through HSE Auth (${seen?.error ?? seen?.status})`);
+      }
+    } finally {
+      await drop();
+    }
 
     section('Messaging · SQL, dashboard and log');
     const c = await db.connect();

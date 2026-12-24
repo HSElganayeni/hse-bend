@@ -1,5 +1,7 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { JWTPayload } from 'jose';
+import { config } from './config.js';
 import { verifyJwt } from './jwt.js';
 import { pool } from './db.js';
 import { E } from './errors.js';
@@ -28,6 +30,20 @@ export async function requireApiKey(req: FastifyRequest): Promise<JWTPayload> {
   } catch {
     throw E.badApiKey();
   }
+}
+
+/**
+ * The messaging service sending an email: only POST /admin/email, with its own narrow key.
+ * It never holds a project API key, so this stands in for both the API key and the service role.
+ */
+export function isInternalEmail(req: FastifyRequest): boolean {
+  if (req.method !== 'POST' || req.routeOptions.url !== '/admin/email') return false;
+  const want = config.internalEmailKey;
+  const got = req.headers['x-hse-internal-key'];
+  if (!want || want.length < 32 || typeof got !== 'string' || got.length !== want.length) return false;
+  const a = Buffer.from(got);
+  const b = Buffer.from(want);
+  return a.length === b.length && timingSafeEqual(a, b); // same characters can still be more bytes
 }
 
 /** Requires a valid user access token whose session is still active. */

@@ -12,6 +12,7 @@ export const env = {
   anon: process.env.ANON_KEY,
   service: process.env.SERVICE_ROLE_KEY,
   jwtSecret: process.env.JWT_SECRET,
+  internalEmailKey: process.env.INTERNAL_EMAIL_KEY, // messaging → auth, emails only
 };
 
 export const TEST_DOMAIN = 'hse-test.invalid'; // never delivered (".invalid" is reserved)

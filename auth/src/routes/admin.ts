@@ -1,14 +1,13 @@
 // Admin endpoints — require the service_role key as Bearer token.
 // Used by the HSE Dashboard and trusted server-side code only.
-import { timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { pool, tx } from '../db.js';
 import { hashPassword } from '../crypto.js';
 import { E, isEmailTaken } from '../errors.js';
 import { audit } from '../audit.js';
 import { keyList, rotate } from '../signing.js';
-import { ctxOf, requireServiceRole } from '../guards.js';
+import { ctxOf, isInternalEmail, requireServiceRole } from '../guards.js';
 import { cleanEmail, cleanMetadata, cleanPassword, obj } from '../validate.js';
 import { fullUser, publicUser, revokeAllSessions, type UserRow } from '../users.js';
 import { getPublicSettings, getSettings, saveSection } from '../settings.js';
@@ -32,17 +31,10 @@ function banUntil(v: unknown): Date | null | undefined {
   return new Date(Date.now() + Number(m[1]) * 3_600_000);
 }
 
-function internalEmailKeyOk(req: FastifyRequest): boolean {
-  const want = config.internalEmailKey;
-  const got = req.headers['x-hse-internal-key'];
-  if (!want || want.length < 32 || typeof got !== 'string' || got.length !== want.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(want));
-}
-
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', async (req) => {
     // The messaging service sends emails with its own narrow key (it never gets the service key).
-    if (req.routeOptions.url === '/admin/email' && internalEmailKeyOk(req)) return;
+    if (isInternalEmail(req)) return;
     return requireServiceRole(req);
   });
 
@@ -135,7 +127,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  // Used by the messaging service (service key only): any email with the project's SMTP settings.
+  // Used by the messaging service (its own key) and the dashboard (service key): any email with
+  // the project's SMTP settings.
   app.post('/admin/email', async (req) => {
     const b = obj(req.body);
     const to = cleanEmail(b.to);

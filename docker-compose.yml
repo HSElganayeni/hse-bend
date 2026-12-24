@@ -493,6 +493,7 @@ services:
       ANON_KEY: ${ANON_KEY}
       SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
       JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_EMAIL_KEY: ${INTERNAL_EMAIL_KEY}
     read_only: true
     tmpfs:
       - /tmp

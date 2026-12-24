@@ -10,7 +10,7 @@ declare module 'fastify' {
   }
 }
 import { AuthError, E } from './errors.js';
-import { requireApiKey } from './guards.js';
+import { isInternalEmail, requireApiKey } from './guards.js';
 import { publicRoutes } from './routes/public.js';
 import { adminRoutes } from './routes/admin.js';
 import { oauthRoutes } from './routes/oauth.js';
@@ -47,8 +47,8 @@ app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string
   done(null, out);
 });
 
-// Every endpoint needs a valid project API key — except health and browser redirects
-// (email links and the Google / Apple sign-in round trip).
+// Every endpoint needs a valid project API key — except health, browser redirects (email links
+// and the Google / Apple sign-in round trip) and emails from the messaging service.
 const NO_KEY = new Set(['GET /health', 'GET /captcha/challenge', 'GET /verify', 'GET /authorize', 'GET /callback', 'POST /callback', 'GET /.well-known/jwks.json']);
 app.addHook('onRequest', async (req, reply) => {
   const path = (req.url ?? '').split('?')[0];
@@ -57,6 +57,7 @@ app.addHook('onRequest', async (req, reply) => {
   if (!env) return reply.code(404).send({ code: 404, error_code: 'project_not_found', msg: 'Project not found' });
   req.hseEnv = env;
   if (NO_KEY.has(`${req.method} ${path}`)) return;
+  if (isInternalEmail(req)) return; // messaging has its own key for emails, not an API key
   await projects.run(env, () => requireApiKey(req));
 });
 // The handler runs inside its environment (set here, after the body was read, so it is kept).
